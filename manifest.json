@@ -1,0 +1,10 @@
+{
+  "id": "app-inventory",
+  "name": "Application Inventory",
+  "version": "1.0.0",
+  "minAppVersion": "0.15.0",
+  "description": "Sync your installed applications to Obsidian notes with AI-powered metadata",
+  "author": "qtld",
+  "authorUrl": "https://github.com/qtld88",
+  "isDesktopOnly": true
+}
