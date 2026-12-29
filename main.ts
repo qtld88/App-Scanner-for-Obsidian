@@ -244,6 +244,7 @@ ${metadata.description}
 const PROVIDER_LABELS: Record<Provider, string> = {
     ollama: 'Ollama (local)',
     opencode: 'OpenCode Zen',
+    'opencode-go': 'OpenCode Go',
     gemini: 'Google Gemini',
     claude: 'Anthropic Claude',
     openai: 'OpenAI ChatGPT',

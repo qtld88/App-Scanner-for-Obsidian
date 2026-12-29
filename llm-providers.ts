@@ -1,10 +1,13 @@
-export type Provider = 'ollama' | 'opencode' | 'gemini' | 'claude' | 'openai';
+export type Provider = 'ollama' | 'opencode' | 'opencode-go' | 'gemini' | 'claude' | 'openai';
 
-export const PROVIDERS: Provider[] = ['ollama', 'opencode', 'gemini', 'claude', 'openai'];
+export const PROVIDERS: Provider[] = ['ollama', 'opencode', 'opencode-go', 'gemini', 'claude', 'openai'];
+
+export const OPENCODE_SESSION_ID = 'opencode-app-inventory';
 
 export const DEFAULT_MODELS: Record<Provider, string> = {
     ollama: 'llama3.2:3b',
     opencode: 'deepseek-v4.1-flash',
+    'opencode-go': 'deepseek-v4.1-flash',
     gemini: 'gemini-3.8-flash',
     claude: 'claude-haiku-5-5',
     openai: 'gpt-6-luna',
@@ -76,6 +79,17 @@ export function buildLLMRequest(provider: Provider, opts: LLMRequestOptions): LL
                 },
                 body: JSON.stringify(chatBody(model, prompt)),
             };
+        case 'opencode-go':
+            return {
+                url: 'https://opencode.ai/inference/go/openai/v1/chat/completions',
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${apiKey}`,
+                    'x-opencode-session': OPENCODE_SESSION_ID,
+                },
+                body: JSON.stringify(chatBody(model, prompt)),
+            };
         case 'gemini':
             return {
                 url: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
@@ -129,6 +143,7 @@ export function extractLLMText(provider: Provider, json: any): string | null {
         case 'ollama':
             return asText(json.response);
         case 'opencode':
+        case 'opencode-go':
         case 'openai':
             return asText(json.choices?.[0]?.message?.content);
         case 'claude':

@@ -22,7 +22,7 @@ Plugin id: `app-inventory`
 
 - **Obsidian** v0.15.0 or higher
 - **macOS** (currently macOS-only due to system-specific commands)
-- **An LLM provider** (optional, for AI-powered metadata): Ollama, OpenCode Zen, Google Gemini, Anthropic Claude or OpenAI ChatGPT
+- **An LLM provider** (optional, for AI-powered metadata): Ollama, OpenCode Zen, OpenCode Go, Google Gemini, Anthropic Claude or OpenAI ChatGPT
 
 ## LLM Providers
 
@@ -30,6 +30,7 @@ Plugin id: `app-inventory`
 |----------|---------------|-------------------------|
 | Ollama (local) | `llama3.2:3b` | None needed, runs locally ([ollama.com](https://ollama.com)) |
 | OpenCode Zen | `deepseek-v4.1-flash` | [opencode.ai/zen](https://opencode.ai/zen) |
+| OpenCode Go | `deepseek-v4.1-flash` | OpenCode Go subscription, key from the [opencode.ai](https://opencode.ai) console |
 | Google Gemini | `gemini-3.8-flash` | [Google AI Studio](https://aistudio.google.com/apikey) |
 | Anthropic Claude | `claude-haiku-5-5` | [console.anthropic.com](https://console.anthropic.com/settings/keys) |
 | OpenAI ChatGPT | `gpt-6-luna` | [platform.openai.com](https://platform.openai.com/api-keys) |
@@ -70,7 +71,7 @@ Navigate to **Settings → Community Plugins → Application Inventory** to conf
 
 ### LLM Settings
 - **Use LLM**: Enable/disable AI-powered metadata
-- **Provider**: Choose Ollama (local), OpenCode Zen, Google Gemini, Anthropic Claude or OpenAI ChatGPT
+- **Provider**: Choose Ollama (local), OpenCode Zen, OpenCode Go, Google Gemini, Anthropic Claude or OpenAI ChatGPT
 - **Ollama URL**: Your Ollama instance URL (default: `http://localhost:11434`)
 - **API key**: Required for every provider except Ollama, hidden input, stored in the plugin settings
 - **Model**: Model to use for metadata generation (defaults per provider in the table above)

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     DEFAULT_MODELS,
+    OPENCODE_SESSION_ID,
     PROVIDERS,
     buildLLMRequest,
     buildPrompt,
@@ -11,8 +12,8 @@ import {
 
 const prompt = 'PROMPT';
 
-test('PROVIDERS lists the five providers', () => {
-    assert.deepEqual(PROVIDERS, ['ollama', 'opencode', 'gemini', 'claude', 'openai']);
+test('PROVIDERS lists the six providers', () => {
+    assert.deepEqual(PROVIDERS, ['ollama', 'opencode', 'opencode-go', 'gemini', 'claude', 'openai']);
 });
 
 test('DEFAULT_MODELS has a model for every provider', () => {
@@ -57,6 +58,24 @@ test('opencode request shape', () => {
     assert.equal(req.headers.Authorization, 'Bearer k');
     assert.equal(req.headers['Content-Type'], 'application/json');
     const body = JSON.parse(req.body);
+    assert.equal(body.messages[0].content, prompt);
+});
+
+test('opencode-go request shape uses the Go endpoint and session header', () => {
+    const req = buildLLMRequest('opencode-go', {
+        model: DEFAULT_MODELS['opencode-go'],
+        apiKey: 'k',
+        prompt,
+        ollamaUrl: 'http://localhost:11434',
+    });
+    assert.equal(req.url, 'https://opencode.ai/inference/go/openai/v1/chat/completions');
+    assert.equal(req.method, 'POST');
+    assert.equal(req.headers.Authorization, 'Bearer k');
+    assert.equal(req.headers['Content-Type'], 'application/json');
+    assert.equal(req.headers['x-opencode-session'], OPENCODE_SESSION_ID);
+    assert.equal(OPENCODE_SESSION_ID, 'opencode-app-inventory');
+    const body = JSON.parse(req.body);
+    assert.equal(body.model, 'deepseek-v4.1-flash');
     assert.equal(body.messages[0].content, prompt);
 });
 
@@ -109,6 +128,10 @@ test('extractLLMText reads each provider response shape', () => {
     assert.equal(extractLLMText('ollama', { response: 'x' }), 'x');
     assert.equal(
         extractLLMText('opencode', { choices: [{ message: { content: 'x' } }] }),
+        'x',
+    );
+    assert.equal(
+        extractLLMText('opencode-go', { choices: [{ message: { content: 'x' } }] }),
         'x',
     );
     assert.equal(
