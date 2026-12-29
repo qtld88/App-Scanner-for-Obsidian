@@ -1,36 +1,16 @@
 import { App, Plugin, PluginSettingTab, Setting, Notice, TFile, normalizePath } from 'obsidian';
 import { LLMService } from './llm-service';
-import { AppMetadata, DEFAULT_MODELS, PROVIDERS, Provider } from './llm-providers';
+import {
+    AppInventorySettings,
+    AppMetadata,
+    DEFAULT_MODELS,
+    PROVIDERS,
+    Provider,
+    defaultSettings,
+    mergeSettings,
+} from './llm-providers';
 import { AppScanner, Application } from './app-scanner';
 import { AppMetadataModal, RetryModal } from './modals';
-
-interface AppInventorySettings {
-    appsFolder: string;
-    iconsFolder: string;
-    applicationsPath: string;
-    blacklist: string[];
-    useLLM: boolean;
-    provider: Provider;
-    apiKeys: Record<string, string>;
-    models: Record<string, string>;
-    ollamaUrl: string;
-    autoSync: boolean;
-    syncInterval: number; // in hours
-}
-
-const DEFAULT_SETTINGS: AppInventorySettings = {
-    appsFolder: '',
-    iconsFolder: '',
-    applicationsPath: '',
-    blacklist: ['uninstall'],
-    useLLM: true,
-    provider: 'ollama',
-    apiKeys: {},
-    models: { ...DEFAULT_MODELS },
-    ollamaUrl: 'http://localhost:11434',
-    autoSync: false,
-    syncInterval: 24
-}
 
 export default class AppInventoryPlugin extends Plugin {
     settings: AppInventorySettings;
@@ -83,6 +63,16 @@ export default class AppInventoryPlugin extends Plugin {
     }
 
     async syncApplications() {
+        const provider = this.settings.provider;
+        if (
+            this.settings.useLLM &&
+            provider !== 'ollama' &&
+            (this.settings.apiKeys[provider] ?? '').trim().length === 0
+        ) {
+            new Notice(`API key missing for ${provider}. Add it in plugin settings.`);
+            return;
+        }
+
         const notice = new Notice('Scanning applications...', 0);
         
         try {
@@ -230,7 +220,8 @@ ${metadata.description}
     }
 
     async loadSettings() {
-        this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+        const data = (await this.loadData()) ?? {};
+        this.settings = mergeSettings(defaultSettings(), data);
     }
 
     async saveSettings() {

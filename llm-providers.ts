@@ -148,27 +148,191 @@ function parseTags(raw: unknown): string[] {
     return [];
 }
 
-export function parseAppMetadata(text: string): AppMetadata | null {
-    const start = text.indexOf('{');
-    const end = text.lastIndexOf('}');
-    if (start === -1 || end < start) {
-        return null;
-    }
+const TRUTHY_FOSS_VALUES = new Set(['true', 'yes', '1']);
 
-    let parsed: any;
-    try {
-        parsed = JSON.parse(text.slice(start, end + 1));
-    } catch {
-        return null;
+export function coerceFoss(value: unknown): boolean {
+    if (typeof value === 'boolean') {
+        return value;
     }
-    if (!parsed || typeof parsed !== 'object') {
-        return null;
+    if (typeof value === 'number') {
+        return value === 1;
     }
+    if (typeof value === 'string') {
+        return TRUTHY_FOSS_VALUES.has(value.trim().toLowerCase());
+    }
+    return false;
+}
 
+function toMetadata(value: unknown): AppMetadata | null {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+        return null;
+    }
+    const parsed = value as Record<string, unknown>;
     return {
         tags: parseTags(parsed.tags),
         url: typeof parsed.url === 'string' ? parsed.url : '',
-        foss: parsed.foss === true || parsed.foss === 'true',
+        foss: coerceFoss(parsed.foss),
         description: typeof parsed.description === 'string' ? parsed.description : '',
+    };
+}
+
+function balancedObjectEnd(text: string, start: number): number {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+
+    for (let i = start; i < text.length; i++) {
+        const ch = text[i];
+        if (inString) {
+            if (escaped) {
+                escaped = false;
+            } else if (ch === '\\') {
+                escaped = true;
+            } else if (ch === '"') {
+                inString = false;
+            }
+            continue;
+        }
+        if (ch === '"') {
+            inString = true;
+        } else if (ch === '{') {
+            depth++;
+        } else if (ch === '}') {
+            depth--;
+            if (depth === 0) {
+                return i;
+            }
+        }
+    }
+    return -1;
+}
+
+function findMetadataIn(text: string): AppMetadata | null {
+    for (let i = 0; i < text.length; i++) {
+        if (text[i] !== '{') {
+            continue;
+        }
+        const end = balancedObjectEnd(text, i);
+        if (end === -1) {
+            continue;
+        }
+        try {
+            const metadata = toMetadata(JSON.parse(text.slice(i, end + 1)));
+            if (metadata) {
+                return metadata;
+            }
+        } catch {
+            // not valid JSON, try the next opening brace
+        }
+    }
+    return null;
+}
+
+export function parseAppMetadata(text: string): AppMetadata | null {
+    if (typeof text !== 'string') {
+        return null;
+    }
+
+    const fence = /```(?:json)?\s*([\s\S]*?)```/gi;
+    let match: RegExpExecArray | null;
+    while ((match = fence.exec(text)) !== null) {
+        const metadata = findMetadataIn(match[1]);
+        if (metadata) {
+            return metadata;
+        }
+        if (match[0].length === 0) {
+            fence.lastIndex++;
+        }
+    }
+
+    return findMetadataIn(text);
+}
+
+
+export interface AppInventorySettings {
+    appsFolder: string;
+    iconsFolder: string;
+    applicationsPath: string;
+    blacklist: string[];
+    useLLM: boolean;
+    provider: Provider;
+    apiKeys: Record<string, string>;
+    models: Record<string, string>;
+    ollamaUrl: string;
+    autoSync: boolean;
+    syncInterval: number;
+}
+
+export function defaultSettings(): AppInventorySettings {
+    return {
+        appsFolder: '',
+        iconsFolder: '',
+        applicationsPath: '',
+        blacklist: ['uninstall'],
+        useLLM: true,
+        provider: 'ollama',
+        apiKeys: {},
+        models: { ...DEFAULT_MODELS },
+        ollamaUrl: 'http://localhost:11434',
+        autoSync: false,
+        syncInterval: 24,
+    };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function stringRecord(value: unknown): Record<string, string> {
+    const out: Record<string, string> = {};
+    if (!isRecord(value)) {
+        return out;
+    }
+    for (const key of Object.keys(value)) {
+        const entry = value[key];
+        if (typeof entry === 'string') {
+            out[key] = entry;
+        }
+    }
+    return out;
+}
+
+function asProvider(value: unknown, fallback: Provider): Provider {
+    if (typeof value === 'string' && (PROVIDERS as string[]).indexOf(value) !== -1) {
+        return value as Provider;
+    }
+    return fallback;
+}
+
+export function mergeSettings(defaults: AppInventorySettings, raw: unknown): AppInventorySettings {
+    const data = isRecord(raw) ? raw : {};
+
+    const storedModels = stringRecord(data.models);
+    const models: Record<string, string> = { ...DEFAULT_MODELS, ...storedModels };
+    const legacyOllamaModel = typeof data.ollamaModel === 'string' ? data.ollamaModel : '';
+    if (legacyOllamaModel.length > 0 && !storedModels.ollama) {
+        models.ollama = legacyOllamaModel;
+    }
+
+    const blacklist = Array.isArray(data.blacklist)
+        ? data.blacklist.filter((item): item is string => typeof item === 'string')
+        : [...defaults.blacklist];
+
+    const syncInterval = typeof data.syncInterval === 'number' && data.syncInterval > 0
+        ? data.syncInterval
+        : defaults.syncInterval;
+
+    return {
+        appsFolder: typeof data.appsFolder === 'string' ? data.appsFolder : defaults.appsFolder,
+        iconsFolder: typeof data.iconsFolder === 'string' ? data.iconsFolder : defaults.iconsFolder,
+        applicationsPath: typeof data.applicationsPath === 'string' ? data.applicationsPath : defaults.applicationsPath,
+        blacklist,
+        useLLM: typeof data.useLLM === 'boolean' ? data.useLLM : defaults.useLLM,
+        provider: asProvider(data.provider, defaults.provider),
+        apiKeys: stringRecord(data.apiKeys),
+        models,
+        ollamaUrl: typeof data.ollamaUrl === 'string' ? data.ollamaUrl : defaults.ollamaUrl,
+        autoSync: typeof data.autoSync === 'boolean' ? data.autoSync : defaults.autoSync,
+        syncInterval,
     };
 }

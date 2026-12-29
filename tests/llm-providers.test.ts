@@ -176,3 +176,52 @@ test('parseAppMetadata returns null on non-JSON', () => {
     assert.equal(parseAppMetadata('{not json}'), null);
     assert.equal(parseAppMetadata(''), null);
 });
+
+test('parseAppMetadata ignores stray braces after the JSON', () => {
+    const text = '{"url":"https://a.com","foss":true,"tags":"x","description":"d"} Note: replace {name} with app name.';
+    const parsed = parseAppMetadata(text);
+    assert.ok(parsed);
+    assert.equal(parsed.url, 'https://a.com');
+    assert.deepEqual(parsed.tags, ['x']);
+});
+
+test('parseAppMetadata ignores stale braces before the JSON', () => {
+    const text = 'Note: use {name} here.\n{"url":"https://a.com","foss":true,"tags":"x","description":"d"}';
+    const parsed = parseAppMetadata(text);
+    assert.ok(parsed);
+    assert.equal(parsed.url, 'https://a.com');
+
+    const unmatched = 'Broken { brace\n{"url":"https://b.com","foss":false,"tags":"y","description":"e"}';
+    const parsedUnmatched = parseAppMetadata(unmatched);
+    assert.ok(parsedUnmatched);
+    assert.equal(parsedUnmatched.url, 'https://b.com');
+});
+
+test('parseAppMetadata picks the JSON fence among multiple fences', () => {
+    const text = '```\nnot json\n```\n```json\n{"url":"https://a.com","foss":true,"tags":"x","description":"d"}\n```';
+    const parsed = parseAppMetadata(text);
+    assert.ok(parsed);
+    assert.equal(parsed.url, 'https://a.com');
+});
+
+test('parseAppMetadata handles braces inside JSON strings', () => {
+    const text = 'Here: {"url":"https://a.com","foss":false,"tags":"x","description":"uses {braces} safely"}';
+    const parsed = parseAppMetadata(text);
+    assert.ok(parsed);
+    assert.equal(parsed.description, 'uses {braces} safely');
+});
+
+test('parseAppMetadata coerces foss from common truthy values', () => {
+    for (const raw of ['true', true, '"true"', '"TRUE"', '"yes"', '"Yes"', '"1"', 1]) {
+        const text = `{"url":"","foss":${raw},"tags":"x","description":""}`;
+        const parsed = parseAppMetadata(text);
+        assert.ok(parsed);
+        assert.equal(parsed.foss, true, `expected true for ${raw}`);
+    }
+    for (const raw of ['false', false, '"false"', '"no"', '"0"', 0, 2, 'null', '[]']) {
+        const text = `{"url":"","foss":${raw},"tags":"x","description":""}`;
+        const parsed = parseAppMetadata(text);
+        assert.ok(parsed);
+        assert.equal(parsed.foss, false, `expected false for ${raw}`);
+    }
+});
