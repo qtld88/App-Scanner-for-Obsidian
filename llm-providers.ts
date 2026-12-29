@@ -18,6 +18,7 @@ export interface AppMetadata {
     url: string;
     foss: boolean;
     description: string;
+    uncertain: boolean;
 }
 
 export interface LLMRequest {
@@ -46,9 +47,10 @@ Determine for this application:
 2. Is it FOSS/Open Source? (true/false)
 3. Category tags (3-5 tags: productivity, design, development, etc.)
 4. Brief description (one sentence explaining what the app does)
+5. Unsure about anything above (unknown app, guessed website, unsure category)? (true/false)
 
 Reply ONLY with JSON:
-{"url":"https://example.com","foss":false,"tags":"tag1,tag2,tag3","description":"Brief description here"}`;
+{"url":"https://example.com","foss":false,"tags":"tag1,tag2,tag3","description":"Brief description here","uncertain":false}`;
 }
 
 function chatBody(model: string, prompt: string): Record<string, unknown> {
@@ -163,9 +165,9 @@ function parseTags(raw: unknown): string[] {
     return [];
 }
 
-const TRUTHY_FOSS_VALUES = new Set(['true', 'yes', '1']);
+const TRUTHY_BOOL_VALUES = new Set(['true', 'yes', '1']);
 
-export function coerceFoss(value: unknown): boolean {
+export function coerceBool(value: unknown): boolean {
     if (typeof value === 'boolean') {
         return value;
     }
@@ -173,7 +175,7 @@ export function coerceFoss(value: unknown): boolean {
         return value === 1;
     }
     if (typeof value === 'string') {
-        return TRUTHY_FOSS_VALUES.has(value.trim().toLowerCase());
+        return TRUTHY_BOOL_VALUES.has(value.trim().toLowerCase());
     }
     return false;
 }
@@ -186,8 +188,9 @@ function toMetadata(value: unknown): AppMetadata | null {
     return {
         tags: parseTags(parsed.tags),
         url: typeof parsed.url === 'string' ? parsed.url : '',
-        foss: coerceFoss(parsed.foss),
+        foss: coerceBool(parsed.foss),
         description: typeof parsed.description === 'string' ? parsed.description : '',
+        uncertain: coerceBool(parsed.uncertain),
     };
 }
 
@@ -264,6 +267,19 @@ export function parseAppMetadata(text: string): AppMetadata | null {
 }
 
 
+export function isMetadataComplete(metadata: AppMetadata): boolean {
+    const url = metadata.url.trim();
+    const hasUrl = /^https?:\/\/\S+/.test(url);
+    const hasTags = metadata.tags.length >= 1;
+    const hasDescription = metadata.description.trim().length > 0;
+    return hasUrl && hasTags && hasDescription;
+}
+
+export function needsReview(metadata: AppMetadata | null): boolean {
+    return !metadata || metadata.uncertain || !isMetadataComplete(metadata);
+}
+
+
 export interface AppInventorySettings {
     appsFolder: string;
     iconsFolder: string;
@@ -276,6 +292,7 @@ export interface AppInventorySettings {
     ollamaUrl: string;
     autoSync: boolean;
     syncInterval: number;
+    reviewBeforeSaving: boolean;
 }
 
 export function defaultSettings(): AppInventorySettings {
@@ -291,6 +308,7 @@ export function defaultSettings(): AppInventorySettings {
         ollamaUrl: 'http://localhost:11434',
         autoSync: false,
         syncInterval: 24,
+        reviewBeforeSaving: false,
     };
 }
 
@@ -349,5 +367,6 @@ export function mergeSettings(defaults: AppInventorySettings, raw: unknown): App
         ollamaUrl: typeof data.ollamaUrl === 'string' ? data.ollamaUrl : defaults.ollamaUrl,
         autoSync: typeof data.autoSync === 'boolean' ? data.autoSync : defaults.autoSync,
         syncInterval,
+        reviewBeforeSaving: data.reviewBeforeSaving === true,
     };
 }

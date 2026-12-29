@@ -8,6 +8,7 @@ import {
     Provider,
     defaultSettings,
     mergeSettings,
+    needsReview,
 } from './llm-providers';
 import { AppScanner, Application } from './app-scanner';
 import { AppMetadataModal, RetryModal } from './modals';
@@ -156,6 +157,11 @@ export default class AppInventoryPlugin extends Plugin {
 
             if (this.settings.useLLM) {
                 metadata = await this.llmService.queryAppInfo(app.name);
+                
+                if (metadata && !this.settings.reviewBeforeSaving && !needsReview(metadata)) {
+                    await this.createAppNote(app, metadata);
+                    return resolve(true);
+                }
                 
                 if (!metadata) {
                     const retry = await this.showRetryDialog();
@@ -403,6 +409,16 @@ class AppInventorySettingTab extends PluginSettingTab {
                         await this.plugin.saveSettings();
                     }));
         }
+
+        new Setting(containerEl)
+            .setName('Review before saving')
+            .setDesc('Always show the review modal before creating a note. When off, notes are created automatically unless the LLM is uncertain or a field is missing')
+            .addToggle(toggle => toggle
+                .setValue(this.plugin.settings.reviewBeforeSaving)
+                .onChange(async (value) => {
+                    this.plugin.settings.reviewBeforeSaving = value;
+                    await this.plugin.saveSettings();
+                }));
 
         containerEl.createEl('h3', { text: 'Automatic Sync' });
 

@@ -26,7 +26,8 @@ export class AppMetadataModal extends Modal {
                 tags: [],
                 url: 'https://',
                 foss: false,
-                description: ''
+                description: '',
+                uncertain: false
             };
         }
     }

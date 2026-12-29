@@ -94,3 +94,11 @@ test('every provider survives a round-trip through mergeSettings', () => {
         assert.equal(settings.provider, provider);
     }
 });
+
+test('mergeSettings keeps reviewBeforeSaving only when true', () => {
+    assert.equal(defaultSettings().reviewBeforeSaving, false);
+    assert.equal(mergeSettings(defaultSettings(), { reviewBeforeSaving: true }).reviewBeforeSaving, true);
+    assert.equal(mergeSettings(defaultSettings(), { reviewBeforeSaving: false }).reviewBeforeSaving, false);
+    assert.equal(mergeSettings(defaultSettings(), {}).reviewBeforeSaving, false);
+    assert.equal(mergeSettings(defaultSettings(), { reviewBeforeSaving: 'true' }).reviewBeforeSaving, false);
+});

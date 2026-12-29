@@ -12,6 +12,7 @@ Plugin id: `app-inventory`
   - Official website URLs
   - FOSS/Open Source status
   - Brief descriptions
+- 💾 **Auto-save by default**: Notes are created automatically when the LLM is confident; the review modal opens only when the LLM is uncertain or a field is missing
 - 🎨 **Icon Extraction**: Automatically extracts and stores application icons
 - 📅 **Scheduled Sync**: Optional automatic synchronization at configurable intervals
 - 🚫 **Blacklist Support**: Filter out unwanted applications (e.g., uninstallers)
@@ -75,6 +76,7 @@ Navigate to **Settings → Community Plugins → Application Inventory** to conf
 - **Ollama URL**: Your Ollama instance URL (default: `http://localhost:11434`)
 - **API key**: Required for every provider except Ollama, hidden input, stored in the plugin settings
 - **Model**: Model to use for metadata generation (defaults per provider in the table above)
+- **Review before saving**: Always show the review modal before creating a note. When off (default), notes are created automatically unless the LLM is uncertain or a field is missing
 
 ### Automatic Sync
 - **Enable Automatic Sync**: Schedule regular syncs
@@ -91,9 +93,8 @@ Navigate to **Settings → Community Plugins → Application Inventory** to conf
 1. Plugin scans for new applications
 2. For each new app:
    - AI generates metadata (if enabled)
-   - Modal appears with suggestions
-   - Review/edit the information
-   - Click Save or Skip
+   - If the LLM is confident and the metadata is complete, the note is saved automatically
+   - Otherwise the review modal appears, pre-filled with the suggestions: review/edit, then Save or Skip
 3. Application note is created with:
    - YAML frontmatter (tags, type, FOSS status)
    - Link to official website

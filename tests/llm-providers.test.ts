@@ -6,7 +6,10 @@ import {
     PROVIDERS,
     buildLLMRequest,
     buildPrompt,
+    coerceBool,
     extractLLMText,
+    isMetadataComplete,
+    needsReview,
     parseAppMetadata,
 } from '../llm-providers.ts';
 
@@ -27,6 +30,8 @@ test('buildPrompt includes name, website and JSON instructions', () => {
     assert.ok(withSite.includes('Application name: Bear'));
     assert.ok(withSite.includes('Website: https://bear.com'));
     assert.ok(withSite.includes('Reply ONLY with JSON:'));
+    assert.ok(withSite.includes('"uncertain":false'));
+    assert.ok(withSite.toLowerCase().includes('unsure'));
 
     const withoutSite = buildPrompt('Bear', null);
     assert.ok(withoutSite.includes('Application name: Bear (no website found)'));
@@ -164,6 +169,7 @@ test('parseAppMetadata parses fenced JSON and splits string tags', () => {
         foss: true,
         tags: ['dev', 'tools'],
         description: 'd',
+        uncertain: false,
     });
 });
 
@@ -174,6 +180,7 @@ test('parseAppMetadata keeps array tags', () => {
         foss: false,
         tags: ['dev', 'tools'],
         description: 'd',
+        uncertain: false,
     });
 });
 
@@ -191,6 +198,7 @@ test('parseAppMetadata defaults missing fields', () => {
         foss: true,
         tags: [],
         description: '',
+        uncertain: false,
     });
 });
 
@@ -247,4 +255,50 @@ test('parseAppMetadata coerces foss from common truthy values', () => {
         assert.ok(parsed);
         assert.equal(parsed.foss, false, `expected false for ${raw}`);
     }
+});
+
+test('coerceBool accepts boolean, truthy strings and 1 only', () => {
+    for (const value of [true, 'true', ' TRUE ', 'yes', 'Yes', '1', 1]) {
+        assert.equal(coerceBool(value), true, String(value));
+    }
+    for (const value of [false, 'false', 'no', '0', 0, 2, null, undefined, [], {}, '']) {
+        assert.equal(coerceBool(value), false, String(value));
+    }
+});
+
+test('parseAppMetadata coerces uncertain like foss and defaults to false', () => {
+    for (const raw of ['true', true, '"true"', '"yes"', '"1"', 1]) {
+        const parsed = parseAppMetadata(`{"url":"https://a.com","foss":false,"tags":"x","description":"d","uncertain":${raw}}`);
+        assert.ok(parsed);
+        assert.equal(parsed.uncertain, true, `expected uncertain true for ${raw}`);
+    }
+    for (const raw of ['false', false, '"false"', '"no"', '"0"', 0, 2, 'null']) {
+        const parsed = parseAppMetadata(`{"url":"https://a.com","foss":true,"tags":"x","description":"d","uncertain":${raw}}`);
+        assert.ok(parsed);
+        assert.equal(parsed.uncertain, false, `expected uncertain false for ${raw}`);
+    }
+    const missing = parseAppMetadata('{"url":"https://a.com","foss":false,"tags":"x","description":"d"}');
+    assert.ok(missing);
+    assert.equal(missing.uncertain, false);
+});
+
+test('isMetadataComplete validates url, tags and description', () => {
+    const complete = { url: ' https://a.com ', foss: false, tags: ['x'], description: 'd', uncertain: false };
+    assert.equal(isMetadataComplete(complete), true);
+    assert.equal(isMetadataComplete({ ...complete, url: 'http://a.com' }), true);
+    assert.equal(isMetadataComplete({ ...complete, url: 'ftp://a.com' }), false);
+    assert.equal(isMetadataComplete({ ...complete, url: 'https://' }), false);
+    assert.equal(isMetadataComplete({ ...complete, url: '' }), false);
+    assert.equal(isMetadataComplete({ ...complete, tags: [] }), false);
+    assert.equal(isMetadataComplete({ ...complete, description: '   ' }), false);
+});
+
+test('needsReview is false only for complete confident metadata', () => {
+    const confident = { url: 'https://a.com', foss: false, tags: ['dev'], description: 'd', uncertain: false };
+    assert.equal(needsReview(confident), false);
+    assert.equal(needsReview({ ...confident, uncertain: true }), true);
+    assert.equal(needsReview({ ...confident, description: '' }), true);
+    assert.equal(needsReview({ ...confident, url: 'ftp://x' }), true);
+    assert.equal(needsReview({ ...confident, tags: [] }), true);
+    assert.equal(needsReview(null), true);
 });
