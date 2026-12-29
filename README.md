@@ -2,10 +2,12 @@
 
 An Obsidian plugin that automatically syncs your installed applications into organized notes with AI-powered metadata.
 
+Plugin id: `app-inventory`
+
 ## Features
 
 - 🔍 **Automatic Application Scanning**: Scans your system's Applications folder and creates notes for each app
-- 🤖 **AI-Powered Metadata**: Uses Ollama (local LLM) to automatically generate:
+- 🤖 **AI-Powered Metadata**: Uses your chosen LLM provider to automatically generate:
   - Tags (productivity, design, development, etc.)
   - Official website URLs
   - FOSS/Open Source status
@@ -20,15 +22,25 @@ An Obsidian plugin that automatically syncs your installed applications into org
 
 - **Obsidian** v0.15.0 or higher
 - **macOS** (currently macOS-only due to system-specific commands)
-- **Ollama** (optional, for AI-powered metadata)
-  - Install from [ollama.com](https://ollama.com)
-  - Pull a model: `ollama pull llama3.2:3b`
+- **An LLM provider** (optional, for AI-powered metadata): Ollama, OpenCode Zen, Google Gemini, Anthropic Claude or OpenAI ChatGPT
+
+## LLM Providers
+
+| Provider | Default model | Where to get an API key |
+|----------|---------------|-------------------------|
+| Ollama (local) | `llama3.2:3b` | None needed, runs locally ([ollama.com](https://ollama.com)) |
+| OpenCode Zen | `deepseek-v4.1-flash` | [opencode.ai/zen](https://opencode.ai/zen) |
+| Google Gemini | `gemini-3.8-flash` | [Google AI Studio](https://aistudio.google.com/apikey) |
+| Anthropic Claude | `claude-haiku-5-5` | [console.anthropic.com](https://console.anthropic.com/settings/keys) |
+| OpenAI ChatGPT | `gpt-6-luna` | [platform.openai.com](https://platform.openai.com/api-keys) |
+
+API keys are stored in plain text in the plugin's `data.json` inside your vault, the usual Obsidian plugin convention. Each provider keeps its own key and model, so you can switch providers without losing your settings.
 
 ## Installation
 
 ### From GitHub (Manual)
 
-1. Download the latest release from the [Releases](https://github.com/yourusername/obsidian-app-inventory/releases) page
+1. Download the latest release from the [Releases](https://github.com/qtld88/App-Scanner-for-Obsidian/releases) page
 2. Extract the files into your vault's plugins folder: `<vault>/.obsidian/plugins/app-inventory/`
 3. Reload Obsidian
 4. Enable the plugin in Settings → Community Plugins
@@ -36,8 +48,8 @@ An Obsidian plugin that automatically syncs your installed applications into org
 ### From Source
 
 ```bash
-git clone https://github.com/yourusername/obsidian-app-inventory.git
-cd obsidian-app-inventory
+git clone https://github.com/qtld88/App-Scanner-for-Obsidian.git
+cd App-Scanner-for-Obsidian
 npm install
 npm run build
 ```
@@ -58,8 +70,10 @@ Navigate to **Settings → Community Plugins → Application Inventory** to conf
 
 ### LLM Settings
 - **Use LLM**: Enable/disable AI-powered metadata
+- **Provider**: Choose Ollama (local), OpenCode Zen, Google Gemini, Anthropic Claude or OpenAI ChatGPT
 - **Ollama URL**: Your Ollama instance URL (default: `http://localhost:11434`)
-- **Ollama Model**: Model to use (default: `llama3.2:3b`)
+- **API key**: Required for every provider except Ollama, hidden input, stored in the plugin settings
+- **Model**: Model to use for metadata generation (defaults per provider in the table above)
 
 ### Automatic Sync
 - **Enable Automatic Sync**: Schedule regular syncs
@@ -104,9 +118,11 @@ A collaborative interface design tool for building modern user interfaces and pr
 ## Troubleshooting
 
 ### LLM queries fail
-- Ensure Ollama is running: `ollama serve`
+- A notice reports a missing API key when the selected provider has none: add it in the plugin settings
+- For Ollama, ensure it is running: `ollama serve`
 - Check the Ollama URL in settings
 - Verify the model is downloaded: `ollama list`
+- Check the developer console for the provider error (HTTP 401, 429 or timeout)
 
 ### No applications found
 - Check the Applications Path setting
@@ -124,8 +140,8 @@ A collaborative interface design tool for building modern user interfaces and pr
 
 ```bash
 # Clone the repository
-git clone https://github.com/yourusername/obsidian-app-inventory.git
-cd obsidian-app-inventory
+git clone https://github.com/qtld88/App-Scanner-for-Obsidian.git
+cd App-Scanner-for-Obsidian
 
 # Install dependencies
 npm install
@@ -135,17 +151,21 @@ npm run dev
 
 # Build for production
 npm run build
+
+# Run the unit tests
+node --test 'tests/**/*.test.ts'
 ```
 
 ### Project Structure
 ```
 .
-├── main.ts              # Main plugin entry point
-├── ollama-service.ts    # Ollama API integration
+├── main.ts              # Main plugin entry point and settings tab
+├── llm-providers.ts     # Pure provider request/response helpers
+├── llm-service.ts       # LLM network calls via Obsidian requestUrl
 ├── app-scanner.ts       # Application scanning logic
-├── modals.ts           # UI modals for user input
-├── manifest.json       # Plugin metadata
-└── package.json        # NPM configuration
+├── modals.ts            # UI modals for user input
+├── manifest.json        # Plugin metadata
+└── package.json         # NPM configuration
 ```
 
 ## Roadmap
@@ -174,15 +194,14 @@ MIT License - see [LICENSE](LICENSE) for details
 
 ## Support
 
-- **Issues**: [GitHub Issues](https://github.com/yourusername/obsidian-app-inventory/issues)
-- **Discussions**: [GitHub Discussions](https://github.com/yourusername/obsidian-app-inventory/discussions)
+- **Issues**: [GitHub Issues](https://github.com/qtld88/App-Scanner-for-Obsidian/issues)
+- **Discussions**: [GitHub Discussions](https://github.com/qtld88/App-Scanner-for-Obsidian/discussions)
 
 ## Acknowledgments
 
 - Built with [Obsidian Plugin API](https://github.com/obsidianmd/obsidian-api)
-- AI powered by [Ollama](https://ollama.com)
 - Inspired by the need to document my digital workspace
 
 ---
 
-**Note**: This plugin is not affiliated with or endorsed by Obsidian or Ollama.
+**Note**: This plugin is not affiliated with or endorsed by Obsidian or any of the LLM providers listed above.
