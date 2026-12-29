@@ -1,0 +1,178 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+    DEFAULT_MODELS,
+    PROVIDERS,
+    buildLLMRequest,
+    buildPrompt,
+    extractLLMText,
+    parseAppMetadata,
+} from '../llm-providers.ts';
+
+const prompt = 'PROMPT';
+
+test('PROVIDERS lists the five providers', () => {
+    assert.deepEqual(PROVIDERS, ['ollama', 'opencode', 'gemini', 'claude', 'openai']);
+});
+
+test('DEFAULT_MODELS has a model for every provider', () => {
+    for (const provider of PROVIDERS) {
+        assert.ok(DEFAULT_MODELS[provider].length > 0, provider);
+    }
+});
+
+test('buildPrompt includes name, website and JSON instructions', () => {
+    const withSite = buildPrompt('Bear', 'https://bear.com');
+    assert.ok(withSite.includes('Application name: Bear'));
+    assert.ok(withSite.includes('Website: https://bear.com'));
+    assert.ok(withSite.includes('Reply ONLY with JSON:'));
+
+    const withoutSite = buildPrompt('Bear', null);
+    assert.ok(withoutSite.includes('Application name: Bear (no website found)'));
+});
+
+test('ollama request shape', () => {
+    const req = buildLLMRequest('ollama', {
+        model: 'llama3.2:3b',
+        apiKey: '',
+        prompt,
+        ollamaUrl: 'http://localhost:11434',
+    });
+    assert.equal(req.url, 'http://localhost:11434/api/generate');
+    assert.equal(req.method, 'POST');
+    const body = JSON.parse(req.body);
+    assert.equal(body.stream, false);
+    assert.equal(body.model, 'llama3.2:3b');
+    assert.equal(body.prompt, prompt);
+});
+
+test('opencode request shape', () => {
+    const req = buildLLMRequest('opencode', {
+        model: DEFAULT_MODELS.opencode,
+        apiKey: 'k',
+        prompt,
+        ollamaUrl: 'http://localhost:11434',
+    });
+    assert.equal(req.url, 'https://opencode.ai/zen/v1/chat/completions');
+    assert.equal(req.headers.Authorization, 'Bearer k');
+    assert.equal(req.headers['Content-Type'], 'application/json');
+    const body = JSON.parse(req.body);
+    assert.equal(body.messages[0].content, prompt);
+});
+
+test('gemini request shape', () => {
+    const req = buildLLMRequest('gemini', {
+        model: 'gemini-3.8-flash',
+        apiKey: 'g',
+        prompt,
+        ollamaUrl: 'http://localhost:11434',
+    });
+    assert.equal(
+        req.url,
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent',
+    );
+    assert.equal(req.headers['x-goog-api-key'], 'g');
+    const body = JSON.parse(req.body);
+    assert.equal(body.generationConfig.responseMimeType, 'application/json');
+});
+
+test('claude request shape', () => {
+    const req = buildLLMRequest('claude', {
+        model: DEFAULT_MODELS.claude,
+        apiKey: 'c',
+        prompt,
+        ollamaUrl: 'http://localhost:11434',
+    });
+    assert.equal(req.url, 'https://api.anthropic.com/v1/messages');
+    assert.equal(req.headers['x-api-key'], 'c');
+    assert.equal(req.headers['anthropic-version'], '2023-06-01');
+    const body = JSON.parse(req.body);
+    assert.equal(body.max_tokens, 1024);
+    assert.equal(body.temperature, undefined);
+    assert.equal(body.messages[0].content, prompt);
+});
+
+test('openai request shape', () => {
+    const req = buildLLMRequest('openai', {
+        model: DEFAULT_MODELS.openai,
+        apiKey: 'k',
+        prompt,
+        ollamaUrl: 'http://localhost:11434',
+    });
+    assert.equal(req.url, 'https://api.openai.com/v1/chat/completions');
+    assert.equal(req.headers.Authorization, 'Bearer k');
+    const body = JSON.parse(req.body);
+    assert.equal(body.response_format.type, 'json_object');
+});
+
+test('extractLLMText reads each provider response shape', () => {
+    assert.equal(extractLLMText('ollama', { response: 'x' }), 'x');
+    assert.equal(
+        extractLLMText('opencode', { choices: [{ message: { content: 'x' } }] }),
+        'x',
+    );
+    assert.equal(
+        extractLLMText('openai', { choices: [{ message: { content: 'x' } }] }),
+        'x',
+    );
+    assert.equal(extractLLMText('claude', { content: [{ text: 'x' }] }), 'x');
+    assert.equal(
+        extractLLMText('gemini', { candidates: [{ content: { parts: [{ text: 'x' }] } }] }),
+        'x',
+    );
+});
+
+test('extractLLMText returns null on malformed json', () => {
+    for (const provider of PROVIDERS) {
+        assert.equal(extractLLMText(provider, null), null);
+        assert.equal(extractLLMText(provider, {}), null);
+        assert.equal(extractLLMText(provider, { unexpected: [] }), null);
+    }
+    assert.equal(extractLLMText('ollama', { response: 42 }), null);
+    assert.equal(extractLLMText('openai', { choices: [] }), null);
+    assert.equal(extractLLMText('claude', { content: [{ notext: 1 }] }), null);
+    assert.equal(extractLLMText('gemini', { candidates: [{}] }), null);
+});
+
+test('parseAppMetadata parses fenced JSON and splits string tags', () => {
+    const text = '```json\n{"url":"https://a.com","foss":true,"tags":"dev,tools","description":"d"}\n```';
+    assert.deepEqual(parseAppMetadata(text), {
+        url: 'https://a.com',
+        foss: true,
+        tags: ['dev', 'tools'],
+        description: 'd',
+    });
+});
+
+test('parseAppMetadata keeps array tags', () => {
+    const text = '{"url":"https://a.com","foss":false,"tags":["dev","tools"],"description":"d"}';
+    assert.deepEqual(parseAppMetadata(text), {
+        url: 'https://a.com',
+        foss: false,
+        tags: ['dev', 'tools'],
+        description: 'd',
+    });
+});
+
+test('parseAppMetadata tolerates prose around JSON', () => {
+    const text = 'Here you go:\n{"url":"https://a.com","foss":true,"tags":"x","description":"d"}\nThanks!';
+    const parsed = parseAppMetadata(text);
+    assert.ok(parsed);
+    assert.equal(parsed.url, 'https://a.com');
+    assert.deepEqual(parsed.tags, ['x']);
+});
+
+test('parseAppMetadata defaults missing fields', () => {
+    assert.deepEqual(parseAppMetadata('{"foss":true}'), {
+        url: '',
+        foss: true,
+        tags: [],
+        description: '',
+    });
+});
+
+test('parseAppMetadata returns null on non-JSON', () => {
+    assert.equal(parseAppMetadata('sorry, I cannot help'), null);
+    assert.equal(parseAppMetadata('{not json}'), null);
+    assert.equal(parseAppMetadata(''), null);
+});
