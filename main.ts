@@ -1,5 +1,6 @@
 import { App, Plugin, PluginSettingTab, Setting, Notice, TFile, normalizePath } from 'obsidian';
-import { OllamaService, AppMetadata } from './ollama-service';
+import { LLMService } from './llm-service';
+import { AppMetadata, DEFAULT_MODELS, PROVIDERS, Provider } from './llm-providers';
 import { AppScanner, Application } from './app-scanner';
 import { AppMetadataModal, RetryModal } from './modals';
 
@@ -9,7 +10,9 @@ interface AppInventorySettings {
     applicationsPath: string;
     blacklist: string[];
     useLLM: boolean;
-    ollamaModel: string;
+    provider: Provider;
+    apiKeys: Record<string, string>;
+    models: Record<string, string>;
     ollamaUrl: string;
     autoSync: boolean;
     syncInterval: number; // in hours
@@ -21,7 +24,9 @@ const DEFAULT_SETTINGS: AppInventorySettings = {
     applicationsPath: '',
     blacklist: ['uninstall'],
     useLLM: true,
-    ollamaModel: 'llama3.2:3b',
+    provider: 'ollama',
+    apiKeys: {},
+    models: { ...DEFAULT_MODELS },
     ollamaUrl: 'http://localhost:11434',
     autoSync: false,
     syncInterval: 24
@@ -29,14 +34,14 @@ const DEFAULT_SETTINGS: AppInventorySettings = {
 
 export default class AppInventoryPlugin extends Plugin {
     settings: AppInventorySettings;
-    private ollamaService: OllamaService;
+    private llmService: LLMService;
     private appScanner: AppScanner;
     private syncIntervalId: number | null = null;
 
     async onload() {
         await this.loadSettings();
 
-        this.ollamaService = new OllamaService(this.settings.ollamaModel, this.settings.ollamaUrl);
+        this.llmService = new LLMService(this.settings);
         this.appScanner = new AppScanner(
             this.app,
             this.settings.applicationsPath,
@@ -160,7 +165,7 @@ export default class AppInventoryPlugin extends Plugin {
             let metadata: AppMetadata | null = null;
 
             if (this.settings.useLLM) {
-                metadata = await this.ollamaService.queryAppInfo(app.name);
+                metadata = await this.llmService.queryAppInfo(app.name);
                 
                 if (!metadata) {
                     const retry = await this.showRetryDialog();
@@ -230,7 +235,7 @@ ${metadata.description}
 
     async saveSettings() {
         await this.saveData(this.settings);
-        this.ollamaService = new OllamaService(this.settings.ollamaModel, this.settings.ollamaUrl);
+        this.llmService = new LLMService(this.settings);
         this.appScanner = new AppScanner(
             this.app,
             this.settings.applicationsPath,
@@ -244,6 +249,14 @@ ${metadata.description}
         }
     }
 }
+
+const PROVIDER_LABELS: Record<Provider, string> = {
+    ollama: 'Ollama (local)',
+    opencode: 'OpenCode Zen',
+    gemini: 'Google Gemini',
+    claude: 'Anthropic Claude',
+    openai: 'OpenAI ChatGPT',
+};
 
 class AppInventorySettingTab extends PluginSettingTab {
     plugin: AppInventoryPlugin;
@@ -327,7 +340,7 @@ class AppInventorySettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Use LLM for metadata')
-            .setDesc('Use Ollama to auto-fill app information')
+            .setDesc(`Use ${PROVIDER_LABELS[this.plugin.settings.provider]} to auto-fill app information`)
             .addToggle(toggle => toggle
                 .setValue(this.plugin.settings.useLLM)
                 .onChange(async (value) => {
@@ -336,24 +349,68 @@ class AppInventorySettingTab extends PluginSettingTab {
                 }));
 
         new Setting(containerEl)
-            .setName('Ollama URL')
-            .setDesc('URL of your Ollama instance')
-            .addText(text => text
-                .setValue(this.plugin.settings.ollamaUrl)
-                .onChange(async (value) => {
-                    this.plugin.settings.ollamaUrl = value;
-                    await this.plugin.saveSettings();
-                }));
+            .setName('Provider')
+            .setDesc('LLM provider used for metadata generation')
+            .addDropdown(dropdown => {
+                for (const provider of PROVIDERS) {
+                    dropdown.addOption(provider, PROVIDER_LABELS[provider]);
+                }
+                dropdown
+                    .setValue(this.plugin.settings.provider)
+                    .onChange(async (value) => {
+                        this.plugin.settings.provider = value as Provider;
+                        await this.plugin.saveSettings();
+                        this.display();
+                    });
+            });
 
-        new Setting(containerEl)
-            .setName('Ollama model')
-            .setDesc('Model to use for metadata generation')
-            .addText(text => text
-                .setValue(this.plugin.settings.ollamaModel)
-                .onChange(async (value) => {
-                    this.plugin.settings.ollamaModel = value;
-                    await this.plugin.saveSettings();
-                }));
+        if (this.plugin.settings.provider === 'ollama') {
+            new Setting(containerEl)
+                .setName('Ollama URL')
+                .setDesc('URL of your Ollama instance')
+                .addText(text => text
+                    .setValue(this.plugin.settings.ollamaUrl)
+                    .onChange(async (value) => {
+                        this.plugin.settings.ollamaUrl = value;
+                        await this.plugin.saveSettings();
+                    }));
+
+            new Setting(containerEl)
+                .setName('Model')
+                .setDesc('Model to use for metadata generation')
+                .addText(text => text
+                    .setValue(this.plugin.settings.models.ollama ?? DEFAULT_MODELS.ollama)
+                    .onChange(async (value) => {
+                        this.plugin.settings.models.ollama = value;
+                        await this.plugin.saveSettings();
+                    }));
+        } else {
+            const provider = this.plugin.settings.provider;
+
+            new Setting(containerEl)
+                .setName('API key')
+                .setDesc(`API key for ${PROVIDER_LABELS[provider]}, stored in the plugin settings`)
+                .addText(text => {
+                    text.inputEl.type = 'password';
+                    text
+                        .setPlaceholder(provider === 'claude' ? 'sk-ant-...' : 'sk-...')
+                        .setValue(this.plugin.settings.apiKeys[provider] ?? '')
+                        .onChange(async (value) => {
+                            this.plugin.settings.apiKeys[provider] = value;
+                            await this.plugin.saveSettings();
+                        });
+                });
+
+            new Setting(containerEl)
+                .setName('Model')
+                .setDesc('Model to use for metadata generation')
+                .addText(text => text
+                    .setValue(this.plugin.settings.models[provider] ?? DEFAULT_MODELS[provider])
+                    .onChange(async (value) => {
+                        this.plugin.settings.models[provider] = value;
+                        await this.plugin.saveSettings();
+                    }));
+        }
 
         containerEl.createEl('h3', { text: 'Automatic Sync' });
 
