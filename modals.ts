@@ -1,5 +1,5 @@
 import { App, Modal, Setting } from 'obsidian';
-import { AppMetadata } from './ollama-service';
+import { AppMetadata } from './llm-providers';
 
 export class AppMetadataModal extends Modal {
     private metadata: AppMetadata;
