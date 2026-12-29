@@ -125,6 +125,7 @@ export class AppScanner {
 
     normalizeAppName(name: string): string {
         return name
+            .replace(/:/g, '')
             .toLowerCase()
             .replace(/[\s_.-]/g, '_')
             .replace(/^_+|_+$/g, '');

@@ -153,38 +153,51 @@ export default class AppInventoryPlugin extends Plugin {
 
     private async processNewApp(app: Application): Promise<boolean> {
         return new Promise(async (resolve) => {
-            let metadata: AppMetadata | null = null;
+            try {
+                let metadata: AppMetadata | null = null;
 
-            if (this.settings.useLLM) {
-                metadata = await this.llmService.queryAppInfo(app.name);
-                
-                if (metadata && !this.settings.reviewBeforeSaving && !needsReview(metadata)) {
-                    await this.createAppNote(app, metadata);
-                    return resolve(true);
-                }
-                
-                if (!metadata) {
-                    const retry = await this.showRetryDialog();
-                    if (retry === 'retry') {
-                        return resolve(await this.processNewApp(app));
-                    } else if (retry === 'skip') {
-                        return resolve(false);
+                if (this.settings.useLLM) {
+                    metadata = await this.llmService.queryAppInfo(app.name);
+                    
+                    if (metadata && !this.settings.reviewBeforeSaving && !needsReview(metadata)) {
+                        return resolve(await this.createAppNote(app, metadata));
                     }
-                    // If 'manual', continue with null metadata
+                    
+                    if (!metadata) {
+                        const retry = await this.showRetryDialog();
+                        if (retry === 'retry') {
+                            return resolve(await this.processNewApp(app));
+                        } else if (retry === 'skip') {
+                            return resolve(false);
+                        }
+                        // If 'manual', continue with null metadata
+                    }
                 }
-            }
 
-            new AppMetadataModal(
-                this.app,
-                app.name,
-                metadata,
-                async (finalMetadata) => {
-                    await this.createAppNote(app, finalMetadata);
-                    resolve(true);
-                },
-                () => resolve(false)
-            ).open();
+                new AppMetadataModal(
+                    this.app,
+                    app.name,
+                    metadata,
+                    async (finalMetadata) => {
+                        try {
+                            resolve(await this.createAppNote(app, finalMetadata));
+                        } catch (error) {
+                            this.handleNoteError(app, error);
+                            resolve(false);
+                        }
+                    },
+                    () => resolve(false)
+                ).open();
+            } catch (error) {
+                this.handleNoteError(app, error);
+                resolve(false);
+            }
         });
+    }
+
+    private handleNoteError(app: Application, error: any): void {
+        console.error('Failed to create note:', error);
+        new Notice(`Failed to create note for ${app.name}: ${error.message}`);
     }
 
     private async showRetryDialog(): Promise<'retry' | 'manual' | 'skip'> {
@@ -198,9 +211,14 @@ export default class AppInventoryPlugin extends Plugin {
         });
     }
 
-    private async createAppNote(app: Application, metadata: AppMetadata) {
+    private async createAppNote(app: Application, metadata: AppMetadata): Promise<boolean> {
         const cleanName = app.name.replace(/\s/g, '_').replace(/:/g, '');
         const notePath = normalizePath(`${this.settings.appsFolder}/${cleanName}.md`);
+
+        if (this.app.vault.getAbstractFileByPath(notePath)) {
+            new Notice(`Note already exists: ${notePath}`);
+            return false;
+        }
 
         // Extract icon
         const iconFile = await this.appScanner.extractIcon(
@@ -223,6 +241,7 @@ ${metadata.description}
 `;
 
         await this.app.vault.create(notePath, content);
+        return true;
     }
 
     async loadSettings() {
