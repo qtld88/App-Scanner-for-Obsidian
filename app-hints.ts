@@ -13,6 +13,8 @@ export interface AppHints {
     ambiguous: boolean;
     storeDescription: string;
     webSearchUsed: boolean;
+    websiteTitle: string;
+    websiteDescription: string;
 }
 
 export function emptyHints(): AppHints {
@@ -31,6 +33,8 @@ export function emptyHints(): AppHints {
         ambiguous: false,
         storeDescription: '',
         webSearchUsed: false,
+        websiteTitle: '',
+        websiteDescription: '',
     };
 }
 
@@ -284,6 +288,8 @@ export function buildHintsContext(hints: AppHints): string {
         lines.push(`GitHub: ${hints.githubUrl}${desc}`);
     }
     if (hints.website) lines.push(`Website: ${hints.website}`);
+    if (hints.websiteTitle) lines.push(`Website title: ${hints.websiteTitle}`);
+    if (hints.websiteDescription) lines.push(`Website description: ${hints.websiteDescription}`);
     if (hints.storeDescription) lines.push(`App Store description: ${hints.storeDescription}`);
     return lines.join('\n');
 }
@@ -398,4 +404,94 @@ export function parseSearchResults(html: string, engine: string): SearchResult[]
     }
 
     return results.slice(0, 5);
+}
+
+const ECOMMERCE_PATTERN = /\b(add to cart|shopping cart|checkout|shopify|woocommerce|buy now|free shipping|kitchen|cookware|recipe)\b/i;
+
+const SOFTWARE_SIGNAL_PATTERNS: RegExp[] = [
+    /\bdownload\b/i,
+    /\bmacos\b/i,
+    /\bmac os\b/i,
+    /\bsoftware\b/i,
+    /\bopen[- ]source\b/i,
+    /\bgithub\b/i,
+    /\brelease notes\b/i,
+    /\bchangelog\b/i,
+    /\bapp store\b/i,
+    /\binstaller\b/i,
+    /\bdmg\b/i,
+    /\bdocs\b/i,
+    /\bdocumentation\b/i,
+    /\bapi\b/i,
+    /\blicense\b/i,
+    /\bversion \d/i,
+    /\b3d\b/i,
+    /\bfree trial\b/i,
+];
+
+export function countSoftwareSignals(html: string): number {
+    const source = typeof html === 'string' ? html : '';
+    let count = 0;
+    for (const pattern of SOFTWARE_SIGNAL_PATTERNS) {
+        if (pattern.test(source)) {
+            count++;
+        }
+    }
+    return count;
+}
+
+export function isSoftwareSite(html: string): boolean {
+    const source = typeof html === 'string' ? html : '';
+    const software = countSoftwareSignals(source);
+    const ecommerce = ECOMMERCE_PATTERN.test(source);
+    return ecommerce ? software >= 2 : software >= 1;
+}
+
+export function isLikelyAppWebsite(html: string, appName: string): boolean {
+    return pageMentionsApp(html, appName) && isSoftwareSite(html);
+}
+
+export function isLikelyBundleSite(html: string): boolean {
+    const source = typeof html === 'string' ? html : '';
+    const ecommerce = ECOMMERCE_PATTERN.test(source);
+    const software = countSoftwareSignals(source);
+    if (ecommerce && software === 0) {
+        return false;
+    }
+    return true;
+}
+
+export function extractPageSummary(html: string): { title: string; description: string } {
+    const source = typeof html === 'string' ? html : '';
+    const titleMatch = source.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const title = titleMatch
+        ? decodeHtmlEntities(titleMatch[1].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim())
+        : '';
+
+    let description = '';
+    const metaPattern = /<meta\b[^>]*>/gi;
+    let metaMatch: RegExpExecArray | null;
+    while ((metaMatch = metaPattern.exec(source)) !== null) {
+        const tag = metaMatch[0];
+        const nameMatch = tag.match(/\bname\s*=\s*["']([^"']*)["']/i);
+        const propMatch = tag.match(/\bproperty\s*=\s*["']([^"']*)["']/i);
+        const contentMatch = tag.match(/\bcontent\s*=\s*"([^"]*)"|\bcontent\s*=\s*'([^']*)'/i);
+        const key = (nameMatch ? nameMatch[1] : (propMatch ? propMatch[1] : '')).toLowerCase();
+        if (!contentMatch) {
+            continue;
+        }
+        const content = decodeHtmlEntities((contentMatch[1] ?? contentMatch[2] ?? '').replace(/\s+/g, ' ').trim());
+        if (!content) {
+            continue;
+        }
+        if (key === 'description') {
+            description = content;
+            break;
+        }
+        if (!description && (key === 'og:description' || key === 'twitter:description')) {
+            description = content;
+        }
+    }
+
+    return { title, description };
 }

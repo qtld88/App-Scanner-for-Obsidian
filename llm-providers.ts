@@ -57,6 +57,8 @@ Determine for this application:
 4. Brief description (ALWAYS fill this: one clear sentence explaining what the app does)
 5. Unsure about anything above (unknown app, guessed website, unsure category)? (true/false)
 
+Note: if the Website title or Website description clearly belongs to a different product, treat the website as unverified (leave the URL empty and set uncertain true).
+
 Reply ONLY with JSON:
 {"url":"","foss":false,"tags":"tag1,tag2,tag3","description":"Brief description here","uncertain":false}`;
 }

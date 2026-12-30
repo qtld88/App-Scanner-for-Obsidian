@@ -4,11 +4,15 @@ import {
     buildHintsContext,
     domainCandidatesFromBundleId,
     emptyHints,
+    extractPageSummary,
     githubFromFeedUrl,
+    isLikelyAppWebsite,
+    isLikelyBundleSite,
+    isParkedPage,
+    isSoftwareSite,
     parseCodesign,
     parseInfoPlist,
     parseItunesLookup,
-    isParkedPage,
     nameDomainCandidates,
     pageMentionsApp,
     parseSearchResults,
@@ -194,6 +198,8 @@ test('buildHintsContext prints only non-empty lines', () => {
         githubUrl: 'https://github.com/x/y',
         githubDescription: 'Cool app',
         website: 'https://x.be',
+        websiteTitle: 'X app site',
+        websiteDescription: 'X does things',
         storeDescription: 'Store words',
     };
     const context = buildHintsContext(hints);
@@ -205,6 +211,8 @@ test('buildHintsContext prints only non-empty lines', () => {
     assert.ok(lines.some(line => line.startsWith('Signed by: Paul Millot')));
     assert.ok(lines.some(line => line.includes('https://github.com/x/y') && line.includes('Cool app')));
     assert.ok(lines.includes('Website: https://x.be'));
+    assert.ok(lines.includes('Website title: X app site'));
+    assert.ok(lines.includes('Website description: X does things'));
     assert.ok(lines.some(line => line.includes('Store words')));
     assert.ok(!context.includes('Update feed'));
     assert.equal(buildHintsContext(emptyHints()), '');
@@ -466,4 +474,50 @@ test('parseSearchResults caps results at five', () => {
     const results = parseSearchResults(links, 'bing');
     assert.equal(results.length, 5);
     assert.equal(results[4].url, 'https://e4.com/');
+});
+
+test('isLikelyAppWebsite rejects same-name ecommerce sites', () => {
+    const blenderShop = `<html><head><title>Blender</title></head><body><h1>Blender</h1><p>Add to cart</p><p>Free shipping</p><p>Kitchen appliances</p></body></html>`;
+    assert.equal(isLikelyAppWebsite(blenderShop, 'Blender'), false);
+    assert.equal(isSoftwareSite(blenderShop), false);
+
+    const blenderOrg = `<html><head><title>Blender</title></head><body><h1>Blender</h1><p>Download Blender</p><p>Open Source 3D creation software</p></body></html>`;
+    assert.equal(isLikelyAppWebsite(blenderOrg, 'Blender'), true);
+    assert.equal(isSoftwareSite(blenderOrg), true);
+
+    const llamaApp = `<html><head><title>Llama</title></head><body><p>Download for macOS</p></body></html>`;
+    assert.equal(isLikelyAppWebsite(llamaApp, 'Llama'), true);
+});
+
+test('isLikelyAppWebsite requires at least two software signals when ecommerce words appear', () => {
+    const mixed = `<html><head><title>Foo</title></head><body><p>Download</p><p>Add to cart</p><p>free shipping</p></body></html>`;
+    assert.equal(isLikelyAppWebsite(mixed, 'Foo'), false);
+    const mixedStrong = `<html><head><title>Foo</title></head><body><p>Download macOS software</p><p>Add to cart</p></body></html>`;
+    assert.equal(isLikelyAppWebsite(mixedStrong, 'Foo'), true);
+});
+
+test('isLikelyBundleSite allows minimal sites but vetoes pure shops', () => {
+    const cobalt = `<html><head><title>Cobalt Films</title></head><body><p>Laboratoire couleur</p></body></html>`;
+    assert.equal(isLikelyBundleSite(cobalt), true);
+    const shop = `<html><head><title>Shop</title></head><body><p>Add to cart</p><p>Kitchen cookware</p></body></html>`;
+    assert.equal(isLikelyBundleSite(shop), false);
+    const shopWithSoftware = `<html><head><title>Shop</title></head><body><p>Add to cart</p><p>Download our macOS app</p></body></html>`;
+    assert.equal(isLikelyBundleSite(shopWithSoftware), true);
+});
+
+test('extractPageSummary reads title, meta description and og:description', () => {
+    assert.deepEqual(
+        extractPageSummary(
+            '<html><head><title> Llama &amp; friends </title><meta name="description" content="Your AI on your computer"></head></html>',
+        ),
+        { title: 'Llama & friends', description: 'Your AI on your computer' },
+    );
+    assert.deepEqual(
+        extractPageSummary(
+            `<html><head><title>Blender</title><meta property="og:description" content="3D creation software"></head></html>`,
+        ),
+        { title: 'Blender', description: '3D creation software' },
+    );
+    assert.deepEqual(extractPageSummary('<html><body>no head</body></html>'), { title: '', description: '' });
+    assert.deepEqual(extractPageSummary(''), { title: '', description: '' });
 });

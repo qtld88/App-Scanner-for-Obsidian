@@ -5,7 +5,10 @@ import {
     AppHints,
     domainCandidatesFromBundleId,
     emptyHints,
+    extractPageSummary,
     githubFromFeedUrl,
+    isLikelyAppWebsite,
+    isLikelyBundleSite,
     isParkedPage,
     nameDomainCandidates,
     pageMentionsApp,
@@ -44,7 +47,7 @@ async function fetchPage(url: string, timeoutMs: number): Promise<string | null>
     return result;
 }
 
-async function probeWebsite(url: string, requireMention?: string): Promise<boolean> {
+async function probeBundleWebsite(url: string): Promise<boolean> {
     const html = await fetchPage(url, 3000);
     if (!html) {
         return false;
@@ -52,10 +55,26 @@ async function probeWebsite(url: string, requireMention?: string): Promise<boole
     if (isParkedPage(html)) {
         return false;
     }
-    if (requireMention && !pageMentionsApp(html, requireMention)) {
+    return isLikelyBundleSite(html);
+}
+
+async function probeNameWebsite(url: string, appName: string): Promise<boolean> {
+    const html = await fetchPage(url, 3000);
+    if (!html) {
         return false;
     }
-    return true;
+    if (isParkedPage(html)) {
+        return false;
+    }
+    return isLikelyAppWebsite(html, appName);
+}
+
+export async function fetchWebsiteSummary(url: string): Promise<{ title: string; description: string }> {
+    const html = await fetchPage(url, 5000);
+    if (!html) {
+        return { title: '', description: '' };
+    }
+    return extractPageSummary(html);
 }
 
 const IGNORED_SEARCH_DOMAINS = [
@@ -134,6 +153,9 @@ export async function searchWebsite(appName: string, signer: string): Promise<st
             const titleMatch = page.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
             const title = titleMatch ? titleMatch[1] : '';
             if (!title || !pageMentionsApp(title, appName)) {
+                continue;
+            }
+            if (!isLikelyAppWebsite(page, appName)) {
                 continue;
             }
             return result.url;
@@ -226,7 +248,7 @@ export async function collectAppHints(app: { name: string; path: string }): Prom
 
     if (!website) {
         for (const candidate of domainCandidatesFromBundleId(hints.bundleId)) {
-            if (await probeWebsite(candidate)) {
+            if (await probeBundleWebsite(candidate)) {
                 website = candidate;
                 break;
             }
@@ -235,7 +257,7 @@ export async function collectAppHints(app: { name: string; path: string }): Prom
 
     if (!website) {
         for (const candidate of nameDomainCandidates(app.name)) {
-            if (await probeWebsite(candidate, app.name)) {
+            if (await probeNameWebsite(candidate, app.name)) {
                 website = candidate;
                 break;
             }

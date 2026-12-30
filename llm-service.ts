@@ -11,7 +11,7 @@ import {
     parseAppMetadata,
 } from './llm-providers';
 import { AppHints, buildHintsContext, emptyHints, parseItunesLookup } from './app-hints';
-import { searchWebsite } from './app-enricher';
+import { fetchWebsiteSummary, searchWebsite } from './app-enricher';
 
 export type { AppMetadata } from './llm-providers';
 import type { AppMetadata } from './llm-providers';
@@ -141,6 +141,19 @@ export class LLMService {
             }
 
             const website = effective.website || await this.findWebsite(appName);
+            if (effective.website) {
+                try {
+                    const summary = await fetchWebsiteSummary(effective.website);
+                    if (summary.title) {
+                        effective.websiteTitle = summary.title;
+                    }
+                    if (summary.description) {
+                        effective.websiteDescription = summary.description;
+                    }
+                } catch (error) {
+                    console.error('Website summary failed:', error);
+                }
+            }
             const prompt = buildPrompt(appName, website, buildHintsContext(effective));
             const model = this.models[provider] || DEFAULT_MODELS[provider];
             const req = buildLLMRequest(provider, {
