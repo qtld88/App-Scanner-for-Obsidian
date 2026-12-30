@@ -27,7 +27,7 @@ export default class AppInventoryPlugin extends Plugin {
     private quitModalOpen = false;
     private electronRemote: any = null;
     private beforeQuitHandler: ((event: any) => void) | null = null;
-    private quitMenuPatch: { item: any; originalClick: any } | null = null;
+    private originalAppMenu: any = null;
     private statusBarEl: HTMLElement;
     private statusHideTimeout: number | null = null;
 
@@ -68,13 +68,29 @@ export default class AppInventoryPlugin extends Plugin {
         });
 
         this.registerDomEvent(window, 'beforeunload', (event: BeforeUnloadEvent) => {
+            this.quitLog(`beforeunload fired syncing=${this.syncing} allowQuit=${this.allowQuit}`);
             if (!shouldBlockQuit(this.syncing, this.allowQuit)) {
                 return;
             }
             event.preventDefault();
             event.returnValue = 'Sync in progress';
+            this.quitLog('open beforeunload');
             this.openQuitModal();
         });
+
+        this.registerDomEvent(window, 'keydown', (event: KeyboardEvent) => {
+            if (
+                (event.metaKey || event.ctrlKey) &&
+                event.key &&
+                event.key.toLowerCase() === 'q' &&
+                shouldBlockQuit(this.syncing, this.allowQuit)
+            ) {
+                event.preventDefault();
+                event.stopPropagation();
+                this.quitLog('keydown Cmd+Q');
+                this.openQuitModal();
+            }
+        }, true);
 
         this.setupElectronQuitGuard();
 
@@ -83,17 +99,36 @@ export default class AppInventoryPlugin extends Plugin {
         }
     }
 
+    private quitLog(message: string): void {
+        try {
+            const nodeRequire: any = (window as any).require || (globalThis as any).require;
+            if (typeof nodeRequire !== 'function') {
+                return;
+            }
+            const fs = nodeRequire('fs');
+            fs.appendFileSync(
+                '/private/var/folders/8s/29p7kl811tbdpxpzy22mr9h00000gn/T/opencode/app-inventory-quit.log',
+                `${new Date().toISOString()} ${message}\n`
+            );
+        } catch {
+            // diagnostics must never throw
+        }
+    }
+
     private openQuitModal(): void {
         if (this.quitModalOpen) {
             return;
         }
         this.quitModalOpen = true;
+        this.quitLog('modal open');
         new QuitDuringSyncModal(
             this.app,
             () => {
+                this.quitLog('keep syncing');
                 this.quitModalOpen = false;
             },
             () => {
+                this.quitLog('quit anyway');
                 this.quitModalOpen = false;
                 this.allowQuit = true;
                 this.quitApplication();
@@ -101,33 +136,59 @@ export default class AppInventoryPlugin extends Plugin {
         ).open();
     }
 
+    private readMenuItemProp(item: any, name: string, fallback: any): any {
+        try {
+            const value = item[name];
+            return value === undefined || value === null ? fallback : value;
+        } catch {
+            return fallback;
+        }
+    }
+
+    private isQuitMenuItemValues(role: any, accelerator: any, label: any): boolean {
+        if (role === 'quit') {
+            return true;
+        }
+        const accel = typeof accelerator === 'string' ? accelerator.replace(/\s+/g, '') : '';
+        if (accel === 'Cmd+Q' || accel === 'Command+Q') {
+            return true;
+        }
+        return typeof label === 'string' && /quit/i.test(label);
+    }
+
     private isQuitMenuItem(item: any): boolean {
         if (!item) {
             return false;
         }
-        if (item.role === 'quit') {
-            return true;
-        }
-        const accelerator = typeof item.accelerator === 'string'
-            ? item.accelerator.replace(/\s+/g, '')
-            : '';
-        if (accelerator === 'Cmd+Q' || accelerator === 'Command+Q') {
-            return true;
-        }
-        const label = typeof item.label === 'string' ? item.label : '';
-        return /quit/i.test(label);
+        return this.isQuitMenuItemValues(
+            this.readMenuItemProp(item, 'role', ''),
+            this.readMenuItemProp(item, 'accelerator', ''),
+            this.readMenuItemProp(item, 'label', '')
+        );
     }
 
     private findQuitMenuItem(menu: any): any {
-        if (!menu || !Array.isArray(menu.items)) {
+        let items: any[];
+        try {
+            items = menu?.items;
+        } catch {
             return null;
         }
-        for (const item of menu.items) {
+        if (!Array.isArray(items)) {
+            return null;
+        }
+        for (const item of items) {
             if (this.isQuitMenuItem(item)) {
                 return item;
             }
-            if (item && item.submenu) {
-                const nested = this.findQuitMenuItem(item.submenu);
+            let submenu: any = null;
+            try {
+                submenu = item.submenu;
+            } catch {
+                submenu = null;
+            }
+            if (submenu) {
+                const nested = this.findQuitMenuItem(submenu);
                 if (nested) {
                     return nested;
                 }
@@ -136,52 +197,158 @@ export default class AppInventoryPlugin extends Plugin {
         return null;
     }
 
-    private patchQuitMenu(remote: any): void {
+    private buildMenuTemplate(
+        items: any[],
+        quitHandler: () => void,
+        state: { rebuiltQuit: boolean }
+    ): any[] {
+        const template: any[] = [];
+        for (const item of items) {
+            try {
+                const entry = this.menuItemToTemplate(item, quitHandler, state);
+                if (entry) {
+                    template.push(entry);
+                }
+            } catch (error) {
+                this.quitLog(`menu item skipped: ${error instanceof Error ? error.message : String(error)}`);
+            }
+        }
+        return template;
+    }
+
+    private menuItemToTemplate(
+        item: any,
+        quitHandler: () => void,
+        state: { rebuiltQuit: boolean }
+    ): any {
+        if (!item) {
+            return null;
+        }
+        const type = this.readMenuItemProp(item, 'type', '');
+        if (type === 'separator') {
+            return { type: 'separator' };
+        }
+
+        const label = this.readMenuItemProp(item, 'label', '');
+        const accelerator = this.readMenuItemProp(item, 'accelerator', '');
+        const role = this.readMenuItemProp(item, 'role', '');
+
+        if (this.isQuitMenuItemValues(role, accelerator, label)) {
+            state.rebuiltQuit = true;
+            return {
+                label: typeof label === 'string' && label ? label : 'Quit Obsidian',
+                accelerator: typeof accelerator === 'string' && accelerator ? accelerator : 'CmdOrCtrl+Q',
+                click: quitHandler,
+            };
+        }
+
+        const entry: any = {};
+        if (typeof label === 'string' && label) entry.label = label;
+        if (typeof role === 'string' && role) entry.role = role;
+        if (typeof accelerator === 'string' && accelerator) entry.accelerator = accelerator;
+        if (typeof type === 'string' && type) entry.type = type;
+
+        const id = this.readMenuItemProp(item, 'id', '');
+        if (typeof id === 'string' && id) entry.id = id;
+        const enabled = this.readMenuItemProp(item, 'enabled', undefined);
+        if (typeof enabled === 'boolean') entry.enabled = enabled;
+        const visible = this.readMenuItemProp(item, 'visible', undefined);
+        if (typeof visible === 'boolean') entry.visible = visible;
+        const checked = this.readMenuItemProp(item, 'checked', undefined);
+        if (typeof checked === 'boolean') entry.checked = checked;
+
+        let submenu: any = null;
+        try {
+            submenu = item.submenu;
+        } catch {
+            submenu = null;
+        }
+        if (submenu) {
+            let subItems: any[];
+            try {
+                subItems = submenu.items;
+            } catch {
+                subItems = [];
+            }
+            entry.submenu = this.buildMenuTemplate(Array.isArray(subItems) ? subItems : [], quitHandler, state);
+        } else if (!entry.role) {
+            let click: any = null;
+            try {
+                click = item.click;
+            } catch {
+                click = null;
+            }
+            if (typeof click === 'function') {
+                entry.click = click;
+            }
+        }
+
+        return entry;
+    }
+
+    private rebuildQuitMenu(remote: any): void {
         try {
             const appMenu = remote.Menu?.getApplicationMenu?.();
-            const quitItem = this.findQuitMenuItem(appMenu);
-            if (!quitItem) {
+            if (!appMenu) {
+                this.quitLog('menu found n');
                 return;
             }
-            const originalClick = quitItem.click;
-            quitItem.click = () => {
+            const topItems: any[] = appMenu.items;
+            if (!Array.isArray(topItems)) {
+                this.quitLog('menu found n');
+                return;
+            }
+            this.quitLog(`menu found y top-level=${topItems.length}`);
+
+            const quitItem = this.findQuitMenuItem(appMenu);
+            if (quitItem) {
+                const role = this.readMenuItemProp(quitItem, 'role', '');
+                const label = this.readMenuItemProp(quitItem, 'label', '');
+                const accelerator = this.readMenuItemProp(quitItem, 'accelerator', '');
+                this.quitLog(`quit item role=${String(role)} label=${String(label)} accelerator=${String(accelerator)}`);
+            } else {
+                this.quitLog('quit item not found');
+            }
+
+            const quitHandler = () => {
+                this.quitLog(`menu quit click syncing=${this.syncing} allowQuit=${this.allowQuit}`);
                 if (shouldBlockQuit(this.syncing, this.allowQuit)) {
                     this.openQuitModal();
                     return;
                 }
-                try {
-                    if (typeof originalClick === 'function') {
-                        originalClick();
-                    } else {
-                        this.quitApplication();
-                    }
-                } catch (error) {
-                    console.error('Failed to run original quit handler:', error);
-                    this.quitApplication();
-                }
+                this.quitApplication();
             };
-            this.quitMenuPatch = { item: quitItem, originalClick };
+
+            const state = { rebuiltQuit: false };
+            const template = this.buildMenuTemplate(topItems, quitHandler, state);
+            const newMenu = remote.Menu.buildFromTemplate(template);
+            remote.Menu.setApplicationMenu(newMenu);
+            this.originalAppMenu = appMenu;
+            this.quitLog(`rebuild ok quit=${state.rebuiltQuit}`);
         } catch (error) {
-            console.error('Failed to patch quit menu item:', error);
+            this.quitLog(`rebuild failed ${error instanceof Error ? error.message : String(error)}`);
         }
     }
 
     private restoreQuitMenu(): void {
-        if (!this.quitMenuPatch) {
+        if (!this.originalAppMenu) {
             return;
         }
         try {
-            this.quitMenuPatch.item.click = this.quitMenuPatch.originalClick;
+            this.electronRemote.Menu.setApplicationMenu(this.originalAppMenu);
+            this.quitLog('restore on unload');
         } catch (error) {
-            console.error('Failed to restore quit menu item:', error);
+            this.quitLog(`restore failed ${error instanceof Error ? error.message : String(error)}`);
         }
-        this.quitMenuPatch = null;
+        this.originalAppMenu = null;
     }
 
     private setupElectronQuitGuard(): void {
+        this.quitLog('setup start');
         try {
             const nodeRequire: any = (window as any).require || (globalThis as any).require;
             if (typeof nodeRequire !== 'function') {
+                this.quitLog('remote found n');
                 return;
             }
             const electron = nodeRequire('electron');
@@ -194,15 +361,17 @@ export default class AppInventoryPlugin extends Plugin {
                 }
             }
             if (!remote) {
+                this.quitLog('remote found n');
                 return;
             }
+            this.quitLog('remote found y');
             this.electronRemote = remote;
-            this.patchQuitMenu(remote);
+            this.rebuildQuitMenu(remote);
             if (remote.app?.on) {
                 // @electron/remote invokes renderer listeners asynchronously, so
                 // event.preventDefault() here arrives too late to block a quit.
                 // Keep it only to show the modal; blocking happens in the menu
-                // handler and in beforeunload.
+                // handler, the keydown capture and beforeunload.
                 this.beforeQuitHandler = () => {
                     if (shouldBlockQuit(this.syncing, this.allowQuit)) {
                         this.openQuitModal();
@@ -211,7 +380,7 @@ export default class AppInventoryPlugin extends Plugin {
                 remote.app.on('before-quit', this.beforeQuitHandler);
             }
         } catch (error) {
-            console.error('Failed to register quit guard:', error);
+            this.quitLog(`setup failed ${error instanceof Error ? error.message : String(error)}`);
         }
     }
 
@@ -540,20 +709,9 @@ class AppInventorySettingTab extends PluginSettingTab {
 
         containerEl.createEl('h2', { text: 'Application Inventory Settings' });
 
-        // Sync button
         new Setting(containerEl)
-            .setName('Sync applications now')
-            .setDesc('Manually trigger application synchronization')
-            .addButton(button => button
-                .setButtonText('Sync Now')
-                .setCta()
-                .onClick(async () => {
-                    button.setDisabled(true);
-                    button.setButtonText('Syncing...');
-                    await this.plugin.syncApplications();
-                    button.setDisabled(false);
-                    button.setButtonText('Sync Now');
-                }));
+            .setName('Sync installed applications')
+            .setDesc("Run the command 'Application Inventory: Sync installed applications' from the command palette (Cmd+P).");
 
         containerEl.createEl('h3', { text: 'Paths' });
 

@@ -90,8 +90,7 @@ Navigate to **Settings → Community Plugins → Application Inventory** to conf
 
 ### Manual Sync
 1. Open Command Palette (`Cmd/Ctrl + P`)
-2. Run "Sync installed applications"
-3. Or click **Sync Now** in plugin settings
+2. Run "Sync installed applications" (the plugin settings tab points to this command)
 
 ### Workflow
 1. Plugin scans for new applications
