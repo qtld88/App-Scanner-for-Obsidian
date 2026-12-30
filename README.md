@@ -13,8 +13,10 @@ Plugin id: `app-inventory`
   - FOSS/Open Source status from licence knowledge
   - A one-sentence description, always filled
 - 💾 **Auto-save + batch review**: Notes are created automatically when the LLM is confident; apps that are uncertain or missing fields are collected and shown in one batch review window at the end of the sync
+- 🗂️ **Persistent dismissals**: Apps marked Skip in the review window are remembered (by normalized app name + version) and not shown again until their version changes; a **Forget skipped apps** button in settings clears the list
+- 🧾 **Review context**: each review card shows why the app was queued (reasons) plus bundle id, signer, website title, GitHub repo and App Store description hints
 - 🔗 **No invented URLs**: the plugin never keeps an unverified LLM-guessed URL — it uses the verified site (Info.plist/feed/domain/iTunes) if known, else the GitHub repo link, else leaves the URL empty and asks for review
-- 🔎 **Bundle inspection and online lookups**: Reads each app's `Info.plist` (bundle id, version, category, update feed), its `codesign` signer, and enriches the prompt with App Store (iTunes lookup), GitHub search (`fork:false`, scored against bundle id, homepage, codesign signer and copyright owner, star-count tie-break), bundle-id and app-name domain guesses (parked pages rejected; bundle domains need a non-shop page, name domains must mention the app in the title/meta and show software signals like download/macOS/open source, with any shop/ecommerce words rejected; raw.githubusercontent.com feeds map to their GitHub repo), and a Bing web-search fallback when no website is verified yet; the verified site's title and description are passed to the prompt; ambiguous GitHub matches send the app to the batch review window
+- 🔎 **Bundle inspection and online lookups**: Reads each app's `Info.plist` (bundle id, version, category, update feed), its `codesign` signer, and enriches the prompt with App Store (iTunes lookup), GitHub search (`fork:false`, scored against bundle id, homepage, codesign signer and copyright owner, star-count tie-break), bundle-id and app-name domain guesses (parked pages rejected; bundle domains need a non-shop page, name domains must mention the app in the title/meta and show software signals like download/macOS/open source, with any shop/ecommerce words rejected; raw.githubusercontent.com feeds map to their GitHub repo), and a Bing web-search fallback when no website is verified yet; the verified site's title and description are passed to the prompt; unverified sites (title/description mismatch, shop pages, parked pages, canonical host mismatch) are quarantined (no website, falls back to GitHub repo or empty URL); ambiguous GitHub matches send the app to the batch review window
 - 🎨 **Icon Extraction**: Automatically extracts and stores application icons
 - 📅 **Scheduled Sync**: Optional automatic synchronization at configurable intervals
 - 🚫 **Blacklist Support**: Filter out unwanted applications (e.g., uninstallers)
@@ -81,6 +83,8 @@ Navigate to **Settings → Community Plugins → Application Inventory** to conf
 - **API key**: Required for every provider except Ollama, hidden input, stored in the plugin settings
 - **Model**: Model to use for metadata generation (defaults per provider in the table above)
 - **Review before saving**: Queue every new app in the review window instead of creating it automatically. When off (default), confident complete apps are created automatically and only uncertain or incomplete apps go to the batch review window at the end of the sync
+- **GitHub token (optional, raises search rate limit)**: personal access token sent with GitHub search requests
+- **Skipped apps**: count of remembered dismissals with a **Forget skipped apps** button
 
 ### Automatic Sync
 - **Enable Automatic Sync**: Schedule regular syncs
@@ -98,7 +102,8 @@ Navigate to **Settings → Community Plugins → Application Inventory** to conf
    - AI generates metadata (if enabled)
    - If the LLM is confident and the metadata is complete, the note is saved automatically
    - Otherwise the app is queued for review (no per-app dialog during the scan)
-3. If apps were queued, one **batch review window** opens at the end of the sync, listing every queued app with its suggested URL, tags, description and FOSS flag. Mark each app as Valid or Skip (or use Validate all / Skip all), edit the fields if needed, then click Confirm to create the Valid notes; closing the window (X/Esc) creates nothing. Confirm stays disabled while any app is undecided.
+   - Apps previously marked Skip are skipped silently until their version changes
+3. If apps were queued, one **batch review window** opens at the end of the sync, listing every queued app with its reasons, hint line (bundle id, signer, website title, GitHub repo, store description), suggested URL (with an open link), tags, description and FOSS flag. Mark each app as Valid or Skip (or use Validate all / Skip all), edit the fields if needed, then click Confirm (or Cmd/Ctrl+Enter) to create the Valid notes and remember the Skip choices; closing the window (X/Esc) creates nothing and asks before discarding edits/decisions. Confirm stays disabled while any app is undecided.
    - The official URL is optional in the review window: leave it empty (or a bare `https://` placeholder) and the note is created without a link line
 4. Application note is created with:
    - YAML frontmatter (tags, type, FOSS status)
@@ -160,7 +165,8 @@ npm run dev
 npm run build
 
 # Run the unit tests
-node --test 'tests/**/*.test.ts'
+npm test
+# CI (.github/workflows/test.yml) runs npm ci, npm test and npm run build on push and pull requests
 ```
 
 ### Project Structure

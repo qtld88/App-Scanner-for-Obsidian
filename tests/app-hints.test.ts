@@ -532,13 +532,24 @@ test('real blender.com kitchen page is rejected and blender.org-like page accept
     assert.equal(isLikelyAppWebsite(blenderOrg, 'Blender'), true);
 });
 
-test('isLikelyBundleSite allows minimal sites but vetoes pure shops', () => {
+test('isLikelyBundleSite allows minimal sites mentioning the org label but vetoes pure shops', () => {
     const cobalt = `<html><head><title>Cobalt Films</title></head><body><p>Laboratoire couleur</p></body></html>`;
-    assert.equal(isLikelyBundleSite(cobalt), true);
-    const shop = `<html><head><title>Shop</title></head><body><p>Add to cart</p><p>Kitchen cookware</p></body></html>`;
-    assert.equal(isLikelyBundleSite(shop), false);
-    const shopWithSoftware = `<html><head><title>Shop</title></head><body><p>Add to cart</p><p>Download our macOS app</p></body></html>`;
-    assert.equal(isLikelyBundleSite(shopWithSoftware), true);
+    assert.equal(isLikelyBundleSite(cobalt, 'cobaltfilms'), true);
+    assert.equal(isLikelyBundleSite(cobalt, 'otherorg'), false);
+
+    const shop = `<html><head><title>Cobalt Films Shop</title></head><body><p>Add to cart</p><p>Kitchen cookware</p></body></html>`;
+    assert.equal(isLikelyBundleSite(shop, 'cobaltfilms'), false);
+    const shopWithSoftware = `<html><head><title>Cobalt Films</title></head><body><p>Add to cart</p><p>Download our macOS app</p></body></html>`;
+    assert.equal(isLikelyBundleSite(shopWithSoftware, 'cobaltfilms'), true);
+});
+
+test('feed-host pages not mentioning the app are rejected by isLikelyAppWebsite', () => {
+    const huggingFace = `<html><head><title>Hugging Face – The AI community building the future.</title>
+        <meta name="description" content="We're on a journey to advance and democratize artificial intelligence." />
+        </head><body><p>Download models · API · Documentation</p></body></html>`;
+    assert.equal(isLikelyAppWebsite(huggingFace, 'Llama'), false);
+    const projectPage = `<html><head><title>Thaw</title></head><body><p>Download for macOS · release notes</p></body></html>`;
+    assert.equal(isLikelyAppWebsite(projectPage, 'Thaw'), true);
 });
 
 test('extractPageSummary reads title, meta description and og:description', () => {

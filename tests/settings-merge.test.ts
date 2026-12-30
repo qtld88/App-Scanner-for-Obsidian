@@ -115,3 +115,14 @@ test('mergeSettings preserves githubToken with empty default', () => {
     assert.equal(mergeSettings(defaultSettings(), {}).githubToken, '');
     assert.equal(mergeSettings(defaultSettings(), { githubToken: null }).githubToken, '');
 });
+
+test('mergeSettings handles skippedApps object and null', () => {
+    assert.deepEqual(defaultSettings().skippedApps, {});
+    assert.deepEqual(
+        mergeSettings(defaultSettings(), { skippedApps: { Foo: '1.0', bar: '' } }).skippedApps,
+        { Foo: '1.0', bar: '' },
+    );
+    assert.deepEqual(mergeSettings(defaultSettings(), { skippedApps: null }).skippedApps, {});
+    assert.deepEqual(mergeSettings(defaultSettings(), {}).skippedApps, {});
+    assert.deepEqual(mergeSettings(defaultSettings(), { skippedApps: { a: 2 } as any }).skippedApps, {});
+});

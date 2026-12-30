@@ -15,6 +15,7 @@ import {
     pageMentionsApp,
     parseCodesign,
     parseSearchResults,
+    bundleOrgSegment,
     parseInfoPlist,
     pickGithubRepo,
 } from './app-hints';
@@ -58,7 +59,23 @@ async function fetchPage(url: string, timeoutMs: number): Promise<string | null>
     return result;
 }
 
-async function probeBundleWebsite(url: string): Promise<boolean> {
+function canonicalHostDiffers(url: string, html: string): boolean {
+    const canonical = extractCanonicalUrl(html);
+    if (!canonical) {
+        return false;
+    }
+    try {
+        const candidateUrl = new URL(url);
+        const canonicalUrl = new URL(canonical);
+        const candidateHost = candidateUrl.hostname.toLowerCase().replace(/^www\./, '');
+        const canonicalHost = canonicalUrl.hostname.toLowerCase().replace(/^www\./, '');
+        return !candidateHost || !canonicalHost || candidateHost !== canonicalHost;
+    } catch {
+        return true;
+    }
+}
+
+async function probeBundleWebsite(url: string, orgLabel: string): Promise<boolean> {
     const html = await fetchPage(url, 3000);
     if (!html) {
         return false;
@@ -66,7 +83,10 @@ async function probeBundleWebsite(url: string): Promise<boolean> {
     if (isParkedPage(html)) {
         return false;
     }
-    return isLikelyBundleSite(html);
+    if (canonicalHostDiffers(url, html)) {
+        return false;
+    }
+    return isLikelyBundleSite(html, orgLabel);
 }
 
 async function probeNameWebsite(url: string, appName: string): Promise<string | null> {
@@ -80,19 +100,17 @@ async function probeNameWebsite(url: string, appName: string): Promise<string | 
     if (!isLikelyAppWebsite(html, appName)) {
         return null;
     }
+    if (canonicalHostDiffers(url, html)) {
+        return null;
+    }
     const canonical = extractCanonicalUrl(html);
     if (canonical) {
         try {
-            const candidateUrl = new URL(url);
             const canonicalUrl = new URL(canonical);
-            const candidateHost = candidateUrl.hostname.toLowerCase().replace(/^www\./, '');
-            const canonicalHost = canonicalUrl.hostname.toLowerCase().replace(/^www\./, '');
-            if (candidateHost && candidateHost === canonicalHost) {
-                if (canonicalUrl.pathname === '/' && !canonicalUrl.search) {
-                    return canonicalUrl.origin;
-                }
-                return canonicalUrl.toString();
+            if (canonicalUrl.pathname === '/' && !canonicalUrl.search) {
+                return canonicalUrl.origin;
             }
+            return canonicalUrl.toString();
         } catch {
             // ignore malformed canonical URL
         }
@@ -177,19 +195,10 @@ export async function searchWebsite(appName: string, signer: string): Promise<st
             if (!domainMatches && !textMatches) {
                 continue;
             }
-            const page = await fetchPage(result.url, 5000);
-            if (!page || isParkedPage(page)) {
-                continue;
+            const verified = await probeNameWebsite(result.url, appName);
+            if (verified) {
+                return verified;
             }
-            const titleMatch = page.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-            const title = titleMatch ? titleMatch[1] : '';
-            if (!title || !pageMentionsApp(title, appName)) {
-                continue;
-            }
-            if (!isLikelyAppWebsite(page, appName)) {
-                continue;
-            }
-            return result.url;
         }
     } catch (error) {
         console.error('Web search failed:', error);
@@ -287,14 +296,18 @@ export async function collectAppHints(app: { name: string; path: string }, githu
                 hints.githubUrl = fromFeed.githubUrl;
             }
             if (fromFeed.website) {
-                website = fromFeed.website;
+                const verified = await probeNameWebsite(fromFeed.website, app.name);
+                if (verified) {
+                    website = verified;
+                }
             }
         }
     }
 
     if (!website) {
+        const orgLabel = bundleOrgSegment(hints.bundleId);
         for (const candidate of domainCandidatesFromBundleId(hints.bundleId)) {
-            if (await probeBundleWebsite(candidate)) {
+            if (await probeBundleWebsite(candidate, orgLabel)) {
                 website = candidate;
                 break;
             }
@@ -332,9 +345,13 @@ export async function collectAppHints(app: { name: string; path: string }, githu
                 hints.githubUrl = picked.githubUrl;
                 hints.githubDescription = picked.description;
                 if (picked.homepage) {
-                    website = /^https?:\/\//i.test(picked.homepage)
+                    const homepageUrl = /^https?:\/\//i.test(picked.homepage)
                         ? picked.homepage
                         : `https://${picked.homepage}`;
+                    const verified = await probeNameWebsite(homepageUrl, app.name);
+                    if (verified) {
+                        website = verified;
+                    }
                 } else {
                     website = picked.githubUrl;
                 }

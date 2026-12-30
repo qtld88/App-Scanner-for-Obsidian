@@ -8,6 +8,7 @@ import {
     Provider,
     decideMetadataOutcome,
     defaultSettings,
+    describeReviewReasons,
     mergeSettings,
 } from './llm-providers';
 import { AppScanner, Application } from './app-scanner';
@@ -18,6 +19,7 @@ import { clearHintsCache, collectAppHints } from './app-enricher';
 import { buildNoteContent } from './note-content';
 import { formatSyncStatus, formatSyncSummary, shouldBlockQuit } from './sync-status';
 import { isNoteInFolder } from './path-utils';
+import { shouldSkipDismissed } from './review-batch';
 
 export default class AppInventoryPlugin extends Plugin {
     settings: AppInventorySettings;
@@ -124,6 +126,12 @@ export default class AppInventoryPlugin extends Plugin {
             () => {
                 this.quitModalOpen = false;
                 this.allowQuit = false;
+            },
+            () => {
+                this.quitModalOpen = false;
+                this.allowQuit = true;
+                this.cancelRequested = true;
+                this.quitApplication();
             },
             () => {
                 this.quitModalOpen = false;
@@ -498,6 +506,17 @@ export default class AppInventoryPlugin extends Plugin {
                     console.error('Failed to collect app hints:', error);
                 }
 
+                const normalizedAppName = this.appScanner.normalizeAppName(app.name);
+                const storedVersion = this.settings.skippedApps[normalizedAppName];
+                if (storedVersion !== undefined) {
+                    if (shouldSkipDismissed(storedVersion, hints.version)) {
+                        skipped++;
+                        continue;
+                    }
+                    delete this.settings.skippedApps[normalizedAppName];
+                    await this.saveData(this.settings);
+                }
+
                 let metadata: AppMetadata | null = null;
                 if (this.settings.useLLM) {
                     if (consecutiveLlmFailures >= 3) {
@@ -536,6 +555,12 @@ export default class AppInventoryPlugin extends Plugin {
                     continue;
                 }
 
+                const reasons = describeReviewReasons(
+                    metadata,
+                    this.settings.useLLM,
+                    this.settings.reviewBeforeSaving,
+                    hints,
+                );
                 if (!metadata) {
                     metadata = hints.website
                         ? {
@@ -553,7 +578,7 @@ export default class AppInventoryPlugin extends Plugin {
                             uncertain: false,
                         };
                 }
-                pendingReview.push({ app, metadata });
+                pendingReview.push({ app, metadata, hints, reasons });
             }
             } catch (error) {
                 loopError = error;
@@ -587,6 +612,15 @@ export default class AppInventoryPlugin extends Plugin {
                             this.handleNoteError(item.app, error);
                             skipped++;
                         }
+                    }
+                    const validSet = new Set(outcome.valid);
+                    const dismissed = pendingReview.filter(item => !validSet.has(item));
+                    if (dismissed.length > 0) {
+                        for (const item of dismissed) {
+                            const key = this.appScanner.normalizeAppName(item.app.name);
+                            this.settings.skippedApps[key] = item.hints.version || '';
+                        }
+                        await this.saveData(this.settings);
                     }
                     skipped += pendingReview.length - outcome.valid.length;
                 } else {
@@ -925,6 +959,18 @@ class AppInventorySettingTab extends PluginSettingTab {
                 .onChange(async (value) => {
                     this.plugin.settings.reviewBeforeSaving = value;
                     await this.plugin.saveSettings();
+                }));
+
+        const skippedCount = Object.keys(this.plugin.settings.skippedApps || {}).length;
+        new Setting(containerEl)
+            .setName('Skipped apps')
+            .setDesc(`${skippedCount} skipped app(s) remembered; forgotten automatically when their version changes.`)
+            .addButton(button => button
+                .setButtonText('Forget skipped apps')
+                .onClick(async () => {
+                    this.plugin.settings.skippedApps = {};
+                    await this.plugin.saveSettings();
+                    this.display();
                 }));
 
         containerEl.createEl('h3', { text: 'Automatic Sync' });

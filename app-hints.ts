@@ -150,7 +150,7 @@ function normalizeToken(value: string): string {
     return (value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
-function bundleOrgSegment(bundleId: string): string {
+export function bundleOrgSegment(bundleId: string): string {
     const labels = (bundleId || '').split('.').filter(Boolean);
     if (labels.length < 3) {
         return '';
@@ -473,8 +473,11 @@ export function isLikelyAppWebsite(html: string, appName: string): boolean {
     return isSoftwareSite(source);
 }
 
-export function isLikelyBundleSite(html: string): boolean {
+export function isLikelyBundleSite(html: string, orgLabel: string): boolean {
     const source = typeof html === 'string' ? html : '';
+    if (!orgLabel || !pageMentionsApp(source, orgLabel)) {
+        return false;
+    }
     const ecommerce = ECOMMERCE_PATTERN.test(source);
     const software = countSoftwareSignals(source);
     if (ecommerce && software === 0) {

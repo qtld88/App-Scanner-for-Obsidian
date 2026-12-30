@@ -365,6 +365,56 @@ export function decideMetadataOutcome(
     return 'auto';
 }
 
+export function describeReviewReasons(
+    metadata: AppMetadata | null,
+    useLLM: boolean,
+    reviewBeforeSaving: boolean,
+    hints: AppHints,
+): string[] {
+    const reasons: string[] = [];
+    const add = (reason: string) => {
+        if (reasons.indexOf(reason) === -1) {
+            reasons.push(reason);
+        }
+    };
+    if (reviewBeforeSaving) {
+        add('review all enabled');
+    }
+    if (!useLLM) {
+        add('LLM disabled');
+    }
+    if (!metadata) {
+        if (useLLM) {
+            add('LLM failed');
+        }
+        return reasons;
+    }
+    if (metadata.uncertain) {
+        if (hints.ambiguous) {
+            add('uncertain GitHub match');
+        }
+        if (!hints.website && !hints.githubUrl) {
+            add('unverified URL');
+        }
+        if (!hints.ambiguous && (hints.website || hints.githubUrl)) {
+            add('LLM unsure');
+        }
+    }
+    if (!metadata.description.trim()) {
+        add('missing description');
+    }
+    if (metadata.tags.length === 0) {
+        add('missing tags');
+    }
+    const url = metadata.url.trim();
+    if (!url) {
+        add('no URL');
+    } else if (!/^https?:\/\/\S+/.test(url)) {
+        add('unverified URL');
+    }
+    return reasons;
+}
+
 export interface AppInventorySettings {
     appsFolder: string;
     iconsFolder: string;
@@ -379,6 +429,7 @@ export interface AppInventorySettings {
     syncInterval: number;
     reviewBeforeSaving: boolean;
     githubToken: string;
+    skippedApps: Record<string, string>;
 }
 
 export function defaultSettings(): AppInventorySettings {
@@ -396,6 +447,7 @@ export function defaultSettings(): AppInventorySettings {
         syncInterval: 24,
         reviewBeforeSaving: false,
         githubToken: '',
+        skippedApps: {},
     };
 }
 
@@ -458,5 +510,6 @@ export function mergeSettings(defaults: AppInventorySettings, raw: unknown): App
         syncInterval,
         reviewBeforeSaving: data.reviewBeforeSaving === true,
         githubToken: typeof data.githubToken === 'string' ? data.githubToken : defaults.githubToken,
+        skippedApps: stringRecord(data.skippedApps),
     };
 }

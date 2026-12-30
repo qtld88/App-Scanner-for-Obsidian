@@ -1,5 +1,6 @@
 import { App, Modal, Notice } from 'obsidian';
 import type { AppMetadata } from './llm-providers';
+import type { AppHints } from './app-hints';
 import type { Application } from './app-scanner';
 import {
     ReviewDecision,
@@ -12,6 +13,8 @@ import {
 export interface BatchReviewItem {
     app: Application;
     metadata: AppMetadata;
+    hints: AppHints;
+    reasons: string[];
 }
 
 export class BatchReviewModal extends Modal {
@@ -25,6 +28,9 @@ export class BatchReviewModal extends Modal {
     private validInputs: HTMLInputElement[] = [];
     private skipInputs: HTMLInputElement[] = [];
     private cardEls: HTMLElement[] = [];
+    private dirty = false;
+    private discardModalOpen = false;
+    private keydownHandler: ((event: KeyboardEvent) => void) | null = null;
 
     constructor(
         app: App,
@@ -67,6 +73,14 @@ export class BatchReviewModal extends Modal {
         this.confirmButton = footer.createEl('button', { text: 'Confirm', cls: 'mod-cta' });
         this.confirmButton.addEventListener('click', () => this.handleConfirm());
 
+        this.keydownHandler = (event: KeyboardEvent) => {
+            if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && this.confirmButton && !this.confirmButton.disabled) {
+                event.preventDefault();
+                this.handleConfirm();
+            }
+        };
+        this.modalEl.addEventListener('keydown', this.keydownHandler);
+
         this.updateSummary();
     }
 
@@ -104,6 +118,7 @@ export class BatchReviewModal extends Modal {
         this.skipInputs[index] = skipInput;
 
         validInput.addEventListener('change', () => {
+            this.dirty = true;
             if (validInput.checked) {
                 skipInput.checked = false;
                 this.decisions[index] = 'valid';
@@ -114,6 +129,7 @@ export class BatchReviewModal extends Modal {
         });
 
         skipInput.addEventListener('change', () => {
+            this.dirty = true;
             if (skipInput.checked) {
                 validInput.checked = false;
                 this.decisions[index] = 'skip';
@@ -123,11 +139,50 @@ export class BatchReviewModal extends Modal {
             this.updateSummary();
         });
 
+        if (item.reasons && item.reasons.length > 0) {
+            const reasonsEl = card.createDiv({ cls: 'app-inventory-review-reasons' });
+            reasonsEl.style.fontSize = '0.85em';
+            reasonsEl.style.opacity = '0.75';
+            reasonsEl.style.marginTop = '4px';
+            reasonsEl.textContent = item.reasons.join(' · ');
+        }
+        const hintParts: string[] = [];
+        if (item.hints) {
+            if (item.hints.bundleId) hintParts.push(item.hints.bundleId);
+            if (item.hints.signer) hintParts.push(item.hints.signer);
+            if (item.hints.websiteTitle) hintParts.push(item.hints.websiteTitle);
+            if (item.hints.githubUrl) hintParts.push(item.hints.githubUrl.replace(/^https?:\/\/github\.com\//i, ''));
+            if (item.hints.storeDescription) hintParts.push(item.hints.storeDescription);
+        }
+        if (hintParts.length > 0) {
+            const hintsEl = card.createDiv({ cls: 'app-inventory-review-hints' });
+            hintsEl.style.fontSize = '0.8em';
+            hintsEl.style.opacity = '0.65';
+            hintsEl.style.marginTop = '2px';
+            hintsEl.textContent = hintParts.join(' · ');
+        }
+
         const urlField = card.createDiv();
         urlField.style.marginTop = '8px';
-        const urlLabel = urlField.createEl('label', { text: 'URL' });
-        urlLabel.style.display = 'block';
+        const urlLabelRow = urlField.createDiv();
+        const urlLabel = urlLabelRow.createEl('label', { text: 'URL' });
+        urlLabel.style.display = 'inline-block';
         urlLabel.style.fontSize = '0.85em';
+        const openLink = urlLabelRow.createEl('a', { text: 'open' });
+        openLink.style.marginLeft = '8px';
+        openLink.style.fontSize = '0.85em';
+        openLink.target = '_blank';
+        openLink.rel = 'noopener noreferrer';
+        const updateOpenLink = () => {
+            const raw = (item.metadata.url || '').trim();
+            if (/^https?:\/\//i.test(raw)) {
+                openLink.href = raw;
+                openLink.style.display = '';
+            } else {
+                openLink.removeAttribute('href');
+                openLink.style.display = 'none';
+            }
+        };
         const urlInput = urlField.createEl('input', {
             type: 'text',
             placeholder: 'https://',
@@ -135,8 +190,11 @@ export class BatchReviewModal extends Modal {
         });
         urlInput.style.width = '100%';
         urlInput.addEventListener('input', () => {
+            this.dirty = true;
             item.metadata.url = urlInput.value;
+            updateOpenLink();
         });
+        updateOpenLink();
 
         const tagsField = card.createDiv();
         tagsField.style.marginTop = '8px';
@@ -149,6 +207,7 @@ export class BatchReviewModal extends Modal {
         });
         tagsInput.style.width = '100%';
         tagsInput.addEventListener('input', () => {
+            this.dirty = true;
             item.metadata.tags = tagsInput.value
                 .split(',')
                 .map(tag => tag.trim())
@@ -166,6 +225,7 @@ export class BatchReviewModal extends Modal {
         descriptionInput.rows = 2;
         descriptionInput.style.width = '100%';
         descriptionInput.addEventListener('input', () => {
+            this.dirty = true;
             item.metadata.description = descriptionInput.value;
         });
 
@@ -176,11 +236,13 @@ export class BatchReviewModal extends Modal {
         fossInput.checked = item.metadata.foss;
         fossLabel.appendText(' FOSS / Open Source');
         fossInput.addEventListener('change', () => {
+            this.dirty = true;
             item.metadata.foss = fossInput.checked;
         });
     }
 
     private applyBulk(choice: 'valid' | 'skip'): void {
+        this.dirty = true;
         this.decisions = bulkDecisions(this.items.length, choice);
         this.syncDecisionCheckboxes();
         this.updateSummary();
@@ -242,7 +304,38 @@ export class BatchReviewModal extends Modal {
         this.onDone(toCreate.map(entry => entry.item));
     }
 
+    private requestClose(): void {
+        if (this.discardModalOpen) {
+            return;
+        }
+        this.discardModalOpen = true;
+        new DiscardReviewModal(
+            this.app,
+            () => {
+                this.discardModalOpen = false;
+            },
+            () => {
+                this.discardModalOpen = false;
+                this.resolved = true;
+                super.close();
+                this.onCancel();
+            }
+        ).open();
+    }
+
+    close(): void {
+        if (!this.resolved && this.dirty) {
+            this.requestClose();
+            return;
+        }
+        super.close();
+    }
+
     onClose() {
+        if (this.keydownHandler) {
+            this.modalEl.removeEventListener('keydown', this.keydownHandler);
+            this.keydownHandler = null;
+        }
         const { contentEl } = this;
         contentEl.empty();
         if (!this.resolved) {
@@ -252,18 +345,65 @@ export class BatchReviewModal extends Modal {
     }
 }
 
+export class DiscardReviewModal extends Modal {
+    private onContinue: () => void;
+    private onDiscard: () => void;
+    private resolved = false;
+
+    constructor(app: App, onContinue: () => void, onDiscard: () => void) {
+        super(app);
+        this.onContinue = onContinue;
+        this.onDiscard = onDiscard;
+    }
+
+    onOpen() {
+        const { contentEl } = this;
+        contentEl.empty();
+        contentEl.createEl('h2', { text: 'Discard your review choices?' });
+        const buttonContainer = contentEl.createDiv({ cls: 'modal-button-container' });
+        const continueButton = buttonContainer.createEl('button', {
+            text: 'Continue review',
+            cls: 'mod-cta',
+        });
+        continueButton.addEventListener('click', () => {
+            this.resolved = true;
+            this.close();
+            this.onContinue();
+        });
+        setTimeout(() => continueButton.focus(), 0);
+        buttonContainer.createEl('button', { text: 'Discard and close' })
+            .addEventListener('click', () => {
+                this.resolved = true;
+                this.close();
+                this.onDiscard();
+            });
+    }
+
+    onClose() {
+        const { contentEl } = this;
+        contentEl.empty();
+        if (!this.resolved) {
+            this.resolved = true;
+            this.onContinue();
+        }
+    }
+}
+
 export class QuitDuringSyncModal extends Modal {
     private onKeepSyncing: () => void;
+    private onCancelSyncAndQuit: () => void;
     private onQuitAnyway: () => void;
     private resolved = false;
 
     constructor(
         app: App,
         onKeepSyncing: () => void,
+        onCancelSyncAndQuit: () => void,
         onQuitAnyway: () => void
     ) {
         super(app);
         this.onKeepSyncing = onKeepSyncing;
+        this.onCancelSyncAndQuit = onCancelSyncAndQuit;
         this.onQuitAnyway = onQuitAnyway;
     }
 
@@ -286,6 +426,13 @@ export class QuitDuringSyncModal extends Modal {
             this.onKeepSyncing();
         });
         setTimeout(() => keepButton.focus(), 0);
+
+        buttonContainer.createEl('button', { text: 'Cancel sync and quit' })
+            .addEventListener('click', () => {
+                this.resolved = true;
+                this.close();
+                this.onCancelSyncAndQuit();
+            });
 
         buttonContainer.createEl('button', { text: 'Quit anyway' })
             .addEventListener('click', () => {

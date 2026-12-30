@@ -4,6 +4,7 @@ import {
     bulkDecisions,
     canConfirm,
     normalizeUrlInput,
+    shouldSkipDismissed,
     summarizeDecisions,
 } from '../review-batch.ts';
 
@@ -44,4 +45,13 @@ test('normalizeUrlInput rejects anything else', () => {
     assert.deepEqual(normalizeUrlInput('ftp://a.com'), { url: 'ftp://a.com', valid: false });
     assert.deepEqual(normalizeUrlInput('a.com'), { url: 'a.com', valid: false });
     assert.deepEqual(normalizeUrlInput('javascript:alert(1)'), { url: 'javascript:alert(1)', valid: false });
+});
+
+test('shouldSkipDismissed matches empty version or exact version only', () => {
+    assert.equal(shouldSkipDismissed(undefined, '1.0'), false);
+    assert.equal(shouldSkipDismissed('', '1.0'), true);
+    assert.equal(shouldSkipDismissed('', ''), true);
+    assert.equal(shouldSkipDismissed('1.0', '1.0'), true);
+    assert.equal(shouldSkipDismissed('1.0', '2.0'), false);
+    assert.equal(shouldSkipDismissed('1.0', ''), false);
 });

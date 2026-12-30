@@ -7,6 +7,7 @@ import {
     applyVerifiedUrl,
     buildLLMRequest,
     decideMetadataOutcome,
+    describeReviewReasons,
     normalizeMetadata,
     buildPrompt,
     coerceBool,
@@ -412,4 +413,41 @@ test('decideMetadataOutcome routes auto, queue and queue-failed', () => {
     assert.equal(decideMetadataOutcome(null, false, false), 'queue');
     assert.equal(decideMetadataOutcome({ ...complete, uncertain: true }, true, false), 'queue');
     assert.equal(decideMetadataOutcome({ ...complete, url: '' }, true, false), 'queue');
+});
+
+test('describeReviewReasons lists queue causes', () => {
+    const hints = {
+        ...emptyHints(),
+        website: 'https://a.com',
+    };
+    const metadata = {
+        tags: ['dev'],
+        url: 'https://a.com',
+        foss: false,
+        description: 'd',
+        uncertain: false,
+    };
+    assert.deepEqual(describeReviewReasons(metadata, true, true, hints), ['review all enabled']);
+    assert.deepEqual(describeReviewReasons(null, true, false, hints), ['LLM failed']);
+    assert.deepEqual(describeReviewReasons(null, false, false, hints), ['LLM disabled']);
+    assert.deepEqual(
+        describeReviewReasons({ ...metadata, description: '', tags: [], url: '' }, true, false, hints),
+        ['missing description', 'missing tags', 'no URL'],
+    );
+    assert.deepEqual(
+        describeReviewReasons({ ...metadata, uncertain: true }, true, false, { ...hints, ambiguous: true }),
+        ['uncertain GitHub match'],
+    );
+    assert.deepEqual(
+        describeReviewReasons({ ...metadata, uncertain: true }, true, false, emptyHints()),
+        ['unverified URL'],
+    );
+    assert.deepEqual(
+        describeReviewReasons({ ...metadata, uncertain: true }, true, false, hints),
+        ['LLM unsure'],
+    );
+    assert.deepEqual(
+        describeReviewReasons({ ...metadata, url: 'ftp://x' }, true, false, hints),
+        ['unverified URL'],
+    );
 });

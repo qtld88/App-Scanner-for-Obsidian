@@ -39,3 +39,13 @@ export function normalizeUrlInput(raw: string): { url: string; valid: boolean } 
     }
     return { url: trimmed, valid: false };
 }
+
+export function shouldSkipDismissed(stored: string | undefined, current: string): boolean {
+    if (stored === undefined) {
+        return false;
+    }
+    if (stored === '') {
+        return true;
+    }
+    return stored === (current || '');
+}
