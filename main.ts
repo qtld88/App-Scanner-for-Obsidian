@@ -15,7 +15,7 @@ import { AppMetadataModal, RetryModal } from './modals';
 import { AppHints, emptyHints } from './app-hints';
 import { collectAppHints } from './app-enricher';
 import { buildNoteContent } from './note-content';
-import { formatSyncStatus, formatSyncSummary } from './sync-status';
+import { formatSyncStatus, formatSyncSummary, quitWarningMessage, shouldWarnOnQuit } from './sync-status';
 
 export default class AppInventoryPlugin extends Plugin {
     settings: AppInventorySettings;
@@ -23,6 +23,7 @@ export default class AppInventoryPlugin extends Plugin {
     private appScanner: AppScanner;
     private syncIntervalId: number | null = null;
     private syncing = false;
+    private quitWarned = false;
     private statusBarEl: HTMLElement;
     private statusHideTimeout: number | null = null;
 
@@ -59,6 +60,17 @@ export default class AppInventoryPlugin extends Plugin {
                 setting.openTabById('app-inventory');
             } catch (error) {
                 console.error('Failed to open plugin settings:', error);
+            }
+        });
+
+        this.registerDomEvent(window, 'beforeunload', (event: BeforeUnloadEvent) => {
+            if (shouldWarnOnQuit(this.syncing)) {
+                event.preventDefault();
+                event.returnValue = '';
+                if (!this.quitWarned) {
+                    this.quitWarned = true;
+                    new Notice(quitWarningMessage(), 5000);
+                }
             }
         });
 
@@ -182,6 +194,7 @@ export default class AppInventoryPlugin extends Plugin {
             this.showSummary('App inventory: sync failed');
         } finally {
             this.syncing = false;
+            this.quitWarned = false;
         }
     }
 
