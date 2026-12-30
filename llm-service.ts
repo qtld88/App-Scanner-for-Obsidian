@@ -5,6 +5,7 @@ import {
     DEFAULT_MODELS,
     Provider,
     buildLLMRequest,
+    buildPingRequest,
     applyVerifiedUrl,
     buildPrompt,
     extractLLMText,
@@ -159,6 +160,51 @@ export class LLMService {
                 console.error(formatted);
                 return { ok: false, error: formatted };
             }
+        }
+    }
+
+    async ping(): Promise<{ ok: boolean; message: string }> {
+        const provider = this.provider;
+        const label = PROVIDER_NAMES[provider];
+        const apiKey = this.apiKeys[provider] ?? '';
+        if (provider !== 'ollama' && !apiKey) {
+            return { ok: false, message: `Connection failed: missing API key for ${label}` };
+        }
+        const requestCheck = async (req: { url: string; method: string; headers: Record<string, string> }): Promise<{ status: number; text: string }> => {
+            const request = requestUrl({
+                url: req.url,
+                method: req.method,
+                headers: req.headers,
+                throw: false,
+            })
+                .then(response => ({ status: response.status, text: response.text || '' }))
+                .catch(() => ({ status: 0, text: '' }));
+            let timeoutId: ReturnType<typeof setTimeout> | undefined;
+            const timeout = new Promise<{ status: number; text: string }>(resolve => {
+                timeoutId = setTimeout(() => resolve({ status: -1, text: '' }), 5000);
+            });
+            const result = await Promise.race([request, timeout]);
+            if (timeoutId !== undefined) {
+                clearTimeout(timeoutId);
+            }
+            return result;
+        };
+
+        try {
+            let result = await requestCheck(buildPingRequest(provider, { apiKey, ollamaUrl: this.ollamaUrl }));
+            if (provider === 'opencode-go' && result.status === 404) {
+                result = await requestCheck(buildPingRequest('opencode', { apiKey, ollamaUrl: this.ollamaUrl }));
+            }
+            if (result.status >= 200 && result.status < 300) {
+                return { ok: true, message: `Connection OK: ${label}` };
+            }
+            if (result.status === -1) {
+                return { ok: false, message: `Connection failed: ${label} timeout` };
+            }
+            const excerpt = result.text.replace(/\s+/g, ' ').trim().slice(0, 120);
+            return { ok: false, message: `Connection failed: HTTP ${result.status} ${excerpt}`.trim() };
+        } catch (error) {
+            return { ok: false, message: `Connection failed: ${error instanceof Error ? error.message : String(error)}` };
         }
     }
 

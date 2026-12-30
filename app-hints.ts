@@ -4,6 +4,7 @@ export interface AppHints {
     version: string;
     copyright: string;
     category: string;
+    iconFile: string;
     signer: string;
     teamId: string;
     feedUrl: string;
@@ -23,6 +24,7 @@ export function emptyHints(): AppHints {
         version: '',
         copyright: '',
         category: '',
+        iconFile: '',
         signer: '',
         teamId: '',
         feedUrl: '',
@@ -49,6 +51,7 @@ export function parseInfoPlist(json: any): Partial<AppHints> {
         version: asString(source.CFBundleShortVersionString),
         copyright: asString(source.NSHumanReadableCopyright),
         category,
+        iconFile: asString(source.CFBundleIconFile),
         feedUrl: asString(source.SUFeedURL),
     };
 }

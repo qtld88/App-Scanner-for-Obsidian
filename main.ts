@@ -12,13 +12,13 @@ import {
     mergeSettings,
 } from './llm-providers';
 import { AppScanner, Application } from './app-scanner';
-import { BatchReviewModal, QuitDuringSyncModal } from './modals';
+import { BatchReviewModal, OrphanNotesModal, QuitDuringSyncModal } from './modals';
 import type { BatchReviewItem } from './modals';
 import { AppHints, emptyHints } from './app-hints';
 import { clearHintsCache, collectAppHints } from './app-enricher';
 import { buildNoteContent } from './note-content';
-import { formatSyncStatus, formatSyncSummary, shouldBlockQuit } from './sync-status';
-import { isNoteInFolder } from './path-utils';
+import { formatRefreshStatus, formatRefreshSummary, formatSyncStatus, formatSyncSummary, shouldBlockQuit } from './sync-status';
+import { cleanAppName, isNoteInFolder, matchNotesToApps } from './path-utils';
 import { shouldSkipDismissed } from './review-batch';
 
 export default class AppInventoryPlugin extends Plugin {
@@ -51,6 +51,14 @@ export default class AppInventoryPlugin extends Plugin {
             name: 'Sync installed applications',
             callback: async () => {
                 await this.syncApplications();
+            }
+        });
+
+        this.addCommand({
+            id: 'refresh-applications',
+            name: 'Refresh all application notes (LLM)',
+            callback: async () => {
+                await this.refreshApplications();
             }
         });
 
@@ -418,7 +426,7 @@ export default class AppInventoryPlugin extends Plugin {
         this.statusHideTimeout = window.setTimeout(() => {
             this.statusHideTimeout = null;
             this.hideProgress();
-        }, 6000);
+        }, 10000);
     }
 
     startAutoSync() {
@@ -437,6 +445,14 @@ export default class AppInventoryPlugin extends Plugin {
     }
 
     async syncApplications() {
+        await this.runSync('sync');
+    }
+
+    async refreshApplications() {
+        await this.runSync('refresh');
+    }
+
+    private async runSync(mode: 'sync' | 'refresh') {
         if (this.syncing) {
             new Notice('Sync already running');
             return;
@@ -461,133 +477,171 @@ export default class AppInventoryPlugin extends Plugin {
             this.settings.iconsFolder = normalizePath(`${appsFolder}/_images`);
         }
 
+        const isRefresh = mode === 'refresh';
+
         this.syncing = true;
         this.allowQuit = false;
         this.cancelRequested = false;
         this.lastNoteError = '';
         clearHintsCache();
-        const notice = new Notice('Scanning applications...', 0);
-        this.showProgress('App inventory: scanning…');
-        
+        const notice = new Notice(isRefresh ? 'Refreshing applications...' : 'Scanning applications...', 0);
+        this.showProgress(isRefresh ? 'App inventory: scanning…' : 'App inventory: scanning…');
+
         let added = 0;
+        let refreshed = 0;
         let skipped = 0;
+        let orphanedNotes: TFile[] = [];
         let pendingReview: BatchReviewItem[] = [];
+        const noteByAppName = new Map<string, TFile>();
+        const skippedReasonCounts = new Map<string, number>();
         let loopError: any = null;
         let consecutiveLlmFailures = 0;
         let lastLlmError = '';
+
+        const noteReasonCounts = (items: BatchReviewItem[]) => {
+            for (const item of items) {
+                for (const reason of item.reasons) {
+                    skippedReasonCounts.set(reason, (skippedReasonCounts.get(reason) || 0) + 1);
+                }
+            }
+        };
 
         try {
             await this.ensureFolder(this.settings.appsFolder);
             const installedApps = await this.appScanner.scanApplications();
             const existingNotes = await this.getExistingAppNotes();
-            
+
             notice.setMessage(`Found ${installedApps.length} applications`);
             this.showProgress(`App inventory: found ${installedApps.length} applications`);
 
-            const missing = await this.findMissingApps(installedApps, existingNotes);
-            const orphaned = await this.findOrphanedNotes(installedApps, existingNotes);
+            let targets: Application[];
+            if (isRefresh) {
+                const noteByBasename = new Map(existingNotes.map(note => [note.basename, note]));
+                const { matched } = matchNotesToApps(
+                    installedApps.map(app => app.name),
+                    existingNotes.map(note => note.basename),
+                );
+                for (const [appName, basename] of matched) {
+                    const note = noteByBasename.get(basename);
+                    if (note) {
+                        noteByAppName.set(this.appScanner.normalizeAppName(appName), note);
+                    }
+                }
+                targets = installedApps;
+            } else {
+                targets = await this.findMissingApps(installedApps, existingNotes);
+                orphanedNotes = await this.findOrphanedNotes(installedApps, existingNotes);
+            }
 
+            const total = targets.length;
             let processed = 0;
 
             try {
-            for (const app of missing) {
-                if (this.cancelRequested) {
-                    break;
-                }
-                processed++;
-                const progress = formatSyncStatus(processed, missing.length, app.name);
-                notice.setMessage(progress);
-                this.showProgress(progress);
-
-                let hints: AppHints = emptyHints();
-                try {
-                    hints = await collectAppHints(app, this.settings.githubToken);
-                } catch (error) {
-                    console.error('Failed to collect app hints:', error);
-                }
-
-                const normalizedAppName = this.appScanner.normalizeAppName(app.name);
-                const storedVersion = this.settings.skippedApps[normalizedAppName];
-                if (storedVersion !== undefined) {
-                    if (shouldSkipDismissed(storedVersion, hints.version)) {
-                        skipped++;
-                        continue;
+                for (const app of targets) {
+                    if (this.cancelRequested) {
+                        break;
                     }
-                    delete this.settings.skippedApps[normalizedAppName];
-                    await this.saveData(this.settings);
-                }
+                    processed++;
+                    const progress = isRefresh
+                        ? formatRefreshStatus(processed, total, app.name)
+                        : formatSyncStatus(processed, total, app.name);
+                    notice.setMessage(progress);
+                    this.showProgress(progress);
 
-                let metadata: AppMetadata | null = null;
-                if (this.settings.useLLM) {
-                    if (consecutiveLlmFailures >= 3) {
-                        metadata = {
-                            tags: [],
-                            url: hints.website ?? '',
-                            foss: false,
-                            description: '',
-                            uncertain: true,
-                        };
-                    } else {
-                        metadata = await this.llmService.queryAppInfo(app.name, hints);
-                        if (metadata) {
-                            consecutiveLlmFailures = 0;
+                    let hints: AppHints = emptyHints();
+                    try {
+                        hints = await collectAppHints(app, this.settings.githubToken);
+                    } catch (error) {
+                        console.error('Failed to collect app hints:', error);
+                    }
+
+                    if (!isRefresh) {
+                        const normalizedAppName = this.appScanner.normalizeAppName(app.name);
+                        const storedVersion = this.settings.skippedApps[normalizedAppName];
+                        if (storedVersion !== undefined) {
+                            if (shouldSkipDismissed(storedVersion, hints.version)) {
+                                skipped++;
+                                continue;
+                            }
+                            delete this.settings.skippedApps[normalizedAppName];
+                            await this.saveData(this.settings);
+                        }
+                    }
+
+                    let metadata: AppMetadata | null = null;
+                    if (this.settings.useLLM) {
+                        if (consecutiveLlmFailures >= 3) {
+                            metadata = {
+                                tags: [],
+                                url: hints.website ?? '',
+                                foss: false,
+                                description: '',
+                                uncertain: true,
+                            };
                         } else {
-                            consecutiveLlmFailures++;
-                            if (this.llmService.lastError) {
-                                lastLlmError = this.llmService.lastError;
+                            metadata = await this.llmService.queryAppInfo(app.name, hints);
+                            if (metadata) {
+                                consecutiveLlmFailures = 0;
+                            } else {
+                                consecutiveLlmFailures++;
+                                if (this.llmService.lastError) {
+                                    lastLlmError = this.llmService.lastError;
+                                }
                             }
                         }
                     }
-                }
 
-                const outcome = decideMetadataOutcome(metadata, this.settings.useLLM, this.settings.reviewBeforeSaving);
-                if (outcome === 'auto' && metadata) {
-                    try {
-                        if (await this.createAppNote(app, metadata)) {
-                            added++;
-                        } else {
+                    const outcome = decideMetadataOutcome(metadata, this.settings.useLLM, this.settings.reviewBeforeSaving);
+                    if (outcome === 'auto' && metadata) {
+                        const existingNote = noteByAppName.get(this.appScanner.normalizeAppName(app.name)) ?? null;
+                        try {
+                            const result = await this.writeAppNote(app, metadata, hints, existingNote);
+                            if (result === 'created') {
+                                added++;
+                            } else if (result === 'refreshed') {
+                                refreshed++;
+                            } else {
+                                skipped++;
+                            }
+                        } catch (error) {
+                            this.handleNoteError(app, error);
                             skipped++;
                         }
-                    } catch (error) {
-                        this.handleNoteError(app, error);
-                        skipped++;
+                        continue;
                     }
-                    continue;
-                }
 
-                const reasons = describeReviewReasons(
-                    metadata,
-                    this.settings.useLLM,
-                    this.settings.reviewBeforeSaving,
-                    hints,
-                );
-                if (!metadata) {
-                    metadata = hints.website
-                        ? {
-                            tags: [],
-                            url: hints.website,
-                            foss: false,
-                            description: '',
-                            uncertain: true,
-                        }
-                        : {
-                            tags: [],
-                            url: '',
-                            foss: false,
-                            description: '',
-                            uncertain: false,
-                        };
+                    const reasons = describeReviewReasons(
+                        metadata,
+                        this.settings.useLLM,
+                        this.settings.reviewBeforeSaving,
+                        hints,
+                    );
+                    if (!metadata) {
+                        metadata = hints.website
+                            ? {
+                                tags: [],
+                                url: hints.website,
+                                foss: false,
+                                description: '',
+                                uncertain: true,
+                            }
+                            : {
+                                tags: [],
+                                url: '',
+                                foss: false,
+                                description: '',
+                                uncertain: false,
+                            };
+                    }
+                    pendingReview.push({ app, metadata, hints, reasons });
                 }
-                pendingReview.push({ app, metadata, hints, reasons });
-            }
             } catch (error) {
                 loopError = error;
                 console.error('Sync loop error:', error);
             }
 
-            if (orphaned.length > 0) {
-                notice.setMessage(`Found ${orphaned.length} orphaned notes`);
-                // Could add option to delete these
+            if (!isRefresh && orphanedNotes.length > 0) {
+                notice.setMessage(`Found ${orphanedNotes.length} orphaned notes`);
             }
         } catch (error) {
             loopError = error;
@@ -601,10 +655,15 @@ export default class AppInventoryPlugin extends Plugin {
                 this.showProgress(waitingText);
                 const outcome = await this.openBatchReview(pendingReview);
                 if (outcome.confirmed) {
+                    const validSet = new Set(outcome.valid);
                     for (const item of outcome.valid) {
+                        const existingNote = noteByAppName.get(this.appScanner.normalizeAppName(item.app.name)) ?? null;
                         try {
-                            if (await this.createAppNote(item.app, item.metadata)) {
+                            const result = await this.writeAppNote(item.app, item.metadata, item.hints, existingNote);
+                            if (result === 'created') {
                                 added++;
+                            } else if (result === 'refreshed') {
+                                refreshed++;
                             } else {
                                 skipped++;
                             }
@@ -613,19 +672,24 @@ export default class AppInventoryPlugin extends Plugin {
                             skipped++;
                         }
                     }
-                    const validSet = new Set(outcome.valid);
                     const dismissed = pendingReview.filter(item => !validSet.has(item));
                     if (dismissed.length > 0) {
+                        noteReasonCounts(dismissed);
                         for (const item of dismissed) {
                             const key = this.appScanner.normalizeAppName(item.app.name);
                             this.settings.skippedApps[key] = item.hints.version || '';
                         }
                         await this.saveData(this.settings);
                     }
-                    skipped += pendingReview.length - outcome.valid.length;
+                    skipped += dismissed.length;
                 } else {
+                    noteReasonCounts(pendingReview);
                     skipped += pendingReview.length;
                 }
+            }
+
+            if (!isRefresh && orphanedNotes.length > 0) {
+                await this.openOrphansModal(orphanedNotes);
             }
 
             notice.hide();
@@ -639,22 +703,42 @@ export default class AppInventoryPlugin extends Plugin {
             if (lastLlmError) {
                 errorParts.push(lastLlmError);
             }
-            if (this.cancelRequested) {
-                new Notice(`Sync cancelled! Added: ${added}, Skipped: ${skipped}`, 5000);
-            } else if (errorParts.length > 0) {
-                new Notice(`Sync finished with errors: Added: ${added}, Skipped: ${skipped} (${errorParts.join('; ')})`, 7000);
-            } else {
-                new Notice(`Sync complete! Added: ${added}, Skipped: ${skipped}`, 5000);
+            if (skippedReasonCounts.size > 0) {
+                const parts = Array.from(skippedReasonCounts.entries())
+                    .map(([reason, count]) => `${reason}: ${count}`);
+                errorParts.push(`skipped reasons — ${parts.join(', ')}`);
             }
-            this.showSummary(formatSyncSummary(added, skipped));
+            const orphanSuffix = !isRefresh && orphanedNotes.length > 0 ? `, ${orphanedNotes.length} orphan(s)` : '';
+            const countsText = isRefresh
+                ? `Refreshed: ${refreshed}, Created: ${added}, Skipped: ${skipped}${orphanSuffix}`
+                : `Added: ${added}, Skipped: ${skipped}${orphanSuffix}`;
+            if (this.cancelRequested) {
+                new Notice(`Sync cancelled! ${countsText}`, 10000);
+            } else if (errorParts.length > 0) {
+                new Notice(`Sync finished with errors: ${countsText} (${errorParts.join('; ')})`, 10000);
+            } else if (isRefresh) {
+                new Notice(`Refresh complete! ${countsText}`, 10000);
+            } else {
+                new Notice(`Sync complete! ${countsText}`, 10000);
+            }
+            const summaryText = isRefresh
+                ? `${formatRefreshSummary(refreshed, added, skipped)}${orphanSuffix}`
+                : `${formatSyncSummary(added, skipped)}${orphanSuffix}`;
+            this.showSummary(summaryText);
         } catch (error) {
             notice.hide();
-            new Notice(`Sync failed: ${error.message}`, 5000);
+            new Notice(`Sync failed: ${error.message}`, 10000);
             console.error('Sync error:', error);
             this.showSummary('App inventory: sync failed');
         } finally {
             this.syncing = false;
         }
+    }
+
+    private openOrphansModal(notes: TFile[]): Promise<void> {
+        return new Promise((resolve) => {
+            new OrphanNotesModal(this.app, notes, () => resolve()).open();
+        });
     }
 
     private async getExistingAppNotes(): Promise<TFile[]> {
@@ -736,31 +820,48 @@ export default class AppInventoryPlugin extends Plugin {
         }
     }
 
-    private async createAppNote(app: Application, metadata: AppMetadata): Promise<boolean> {
+    private async writeAppNote(
+        app: Application,
+        metadata: AppMetadata,
+        hints: AppHints,
+        existingNote: TFile | null,
+    ): Promise<'created' | 'refreshed' | 'skipped'> {
         const folder = (this.settings.appsFolder || '').trim();
         if (!folder) {
             throw new Error('Apps folder is not set in plugin settings');
         }
-        const cleanName = app.name.replace(/\s/g, '_').replace(/:/g, '');
-        const notePath = normalizePath(`${folder}/${cleanName}.md`);
-
-        if (this.app.vault.getAbstractFileByPath(notePath)) {
-            new Notice(`Note already exists: ${notePath}`);
-            return false;
-        }
-
-        // Extract icon
+        const cleanName = cleanAppName(app.name);
         const iconFile = await this.appScanner.extractIcon(
             app.name,
             app.path,
-            this.settings.iconsFolder
+            this.settings.iconsFolder,
+            hints.iconFile || '',
         );
+        const iconPath = normalizePath(`${this.settings.iconsFolder}/${cleanName}_icon.png`);
+        const iconAvailable = Boolean(iconFile) || await this.app.vault.adapter.exists(iconPath);
+        const content = buildNoteContent(metadata, iconFile || '', cleanName, {
+            bundleId: hints.bundleId || undefined,
+            version: hints.version || undefined,
+            omitIcon: !iconAvailable,
+        });
 
-        const content = buildNoteContent(metadata, iconFile || '', cleanName);
+        if (existingNote) {
+            await this.app.vault.modify(existingNote, content);
+            return 'refreshed';
+        }
 
+        const notePath = normalizePath(`${folder}/${cleanName}.md`);
+        if (this.app.vault.getAbstractFileByPath(notePath)) {
+            new Notice(`Note already exists: ${notePath}`);
+            return 'skipped';
+        }
         await this.ensureFolder(folder);
         await this.app.vault.create(notePath, content);
-        return true;
+        return 'created';
+    }
+
+    async testConnection(): Promise<{ ok: boolean; message: string }> {
+        return this.llmService.ping();
     }
 
     async loadSettings() {
@@ -809,8 +910,8 @@ class AppInventorySettingTab extends PluginSettingTab {
         containerEl.createEl('h2', { text: 'Application Inventory Settings' });
 
         new Setting(containerEl)
-            .setName('Sync installed applications')
-            .setDesc("Run the command 'Application Inventory: Sync installed applications' from the command palette (Cmd+P).");
+            .setName('Run application sync')
+            .setDesc("Run 'Application Inventory: Sync installed applications' from the command palette (Cmd+P) to add missing apps, or 'Refresh all application notes (LLM)' to re-run hints and the LLM for every installed app that already has a note.");
 
         containerEl.createEl('h3', { text: 'Paths' });
 
@@ -914,7 +1015,7 @@ class AppInventorySettingTab extends PluginSettingTab {
 
             new Setting(containerEl)
                 .setName('API key')
-                .setDesc(`API key for ${PROVIDER_LABELS[provider]}, stored in the plugin settings`)
+                .setDesc(`API key for ${PROVIDER_LABELS[provider]}, stored in plaintext in data.json`)
                 .addText(text => {
                     text.inputEl.type = 'password';
                     text
@@ -924,7 +1025,15 @@ class AppInventorySettingTab extends PluginSettingTab {
                             this.plugin.settings.apiKeys[provider] = value;
                             await this.plugin.saveSettings();
                         });
-                });
+                })
+                .addButton(button => button
+                    .setButtonText('Clear key')
+                    .setTooltip('Remove the stored API key for this provider')
+                    .onClick(async () => {
+                        this.plugin.settings.apiKeys[provider] = '';
+                        await this.plugin.saveSettings();
+                        this.display();
+                    }));
 
             new Setting(containerEl)
                 .setName('Model')
@@ -936,6 +1045,23 @@ class AppInventorySettingTab extends PluginSettingTab {
                         await this.plugin.saveSettings();
                     }));
         }
+
+        new Setting(containerEl)
+            .setName('Test connection')
+            .setDesc(`Send a lightweight request to ${PROVIDER_LABELS[this.plugin.settings.provider]} and show the result`)
+            .addButton(button => button
+                .setButtonText('Test connection')
+                .onClick(async () => {
+                    button.setDisabled(true);
+                    button.setButtonText('Testing…');
+                    try {
+                        const result = await this.plugin.testConnection();
+                        new Notice(result.message, 5000);
+                    } finally {
+                        button.setDisabled(false);
+                        button.setButtonText('Test connection');
+                    }
+                }));
 
         new Setting(containerEl)
             .setName('GitHub token (optional, raises search rate limit)')

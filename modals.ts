@@ -1,4 +1,4 @@
-import { App, Modal, Notice } from 'obsidian';
+import { App, Modal, Notice, TFile } from 'obsidian';
 import type { AppMetadata } from './llm-providers';
 import type { AppHints } from './app-hints';
 import type { Application } from './app-scanner';
@@ -25,6 +25,7 @@ export class BatchReviewModal extends Modal {
     private resolved = false;
     private summaryEl: HTMLElement;
     private confirmButton: HTMLButtonElement;
+    private undecidedEl: HTMLElement;
     private validInputs: HTMLInputElement[] = [];
     private skipInputs: HTMLInputElement[] = [];
     private cardEls: HTMLElement[] = [];
@@ -49,14 +50,12 @@ export class BatchReviewModal extends Modal {
         const { contentEl, modalEl } = this;
         contentEl.empty();
         modalEl.addClass('app-inventory-review-modal');
-        modalEl.style.maxWidth = '720px';
-        contentEl.style.maxHeight = '70vh';
-        contentEl.style.overflowY = 'auto';
+        contentEl.addClass('app-inventory-review-content');
 
         contentEl.createEl('h2', { text: `Review ${this.items.length} applications` });
-        this.summaryEl = contentEl.createEl('p');
+        this.summaryEl = contentEl.createEl('p', { cls: 'app-inventory-counter' });
 
-        const topRow = contentEl.createDiv({ cls: 'modal-button-container' });
+        const topRow = contentEl.createDiv({ cls: 'modal-button-container app-inventory-bulk' });
         topRow.createEl('button', { text: 'Validate all' })
             .addEventListener('click', () => this.applyBulk('valid'));
         topRow.createEl('button', { text: 'Skip all' })
@@ -64,14 +63,11 @@ export class BatchReviewModal extends Modal {
 
         this.items.forEach((item, index) => this.renderCard(contentEl, item, index));
 
-        const footer = contentEl.createDiv({ cls: 'modal-button-container' });
-        footer.style.position = 'sticky';
-        footer.style.bottom = '0';
-        footer.style.background = 'var(--background-primary)';
-        footer.style.paddingTop = '8px';
-        footer.style.zIndex = '1';
+        const footer = contentEl.createDiv({ cls: 'modal-button-container app-inventory-footer' });
         this.confirmButton = footer.createEl('button', { text: 'Confirm', cls: 'mod-cta' });
         this.confirmButton.addEventListener('click', () => this.handleConfirm());
+        this.undecidedEl = footer.createSpan({ cls: 'app-inventory-undecided' });
+        this.undecidedEl.setAttribute('aria-live', 'polite');
 
         this.keydownHandler = (event: KeyboardEvent) => {
             if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && this.confirmButton && !this.confirmButton.disabled) {
@@ -87,31 +83,25 @@ export class BatchReviewModal extends Modal {
     private renderCard(parent: HTMLElement, item: BatchReviewItem, index: number): void {
         const card = parent.createDiv({ cls: 'app-inventory-review-card' });
         this.cardEls[index] = card;
-        card.style.background = 'var(--background-secondary)';
-        card.style.border = '1px solid var(--background-modifier-border)';
-        card.style.borderRadius = '8px';
-        card.style.padding = '12px';
-        card.style.marginBottom = '12px';
 
-        const header = card.createDiv();
-        header.style.display = 'flex';
-        header.style.justifyContent = 'space-between';
-        header.style.alignItems = 'center';
-        header.style.gap = '8px';
+        const header = card.createDiv({ cls: 'app-inventory-card-header' });
 
-        const nameEl = header.createDiv();
-        nameEl.style.fontWeight = 'bold';
+        const nameEl = header.createDiv({ cls: 'app-inventory-card-title' });
         nameEl.textContent = item.app.name;
 
-        const decisionsEl = header.createDiv();
-        decisionsEl.style.display = 'flex';
-        decisionsEl.style.gap = '12px';
+        const decisionsEl = header.createDiv({ cls: 'app-inventory-decisions' });
 
         const validLabel = decisionsEl.createEl('label');
         const validInput = validLabel.createEl('input', { type: 'checkbox' });
+        validInput.id = `app-inventory-valid-${index}`;
+        validInput.setAttribute('aria-label', `Mark ${item.app.name} as valid`);
+        validLabel.setAttribute('for', validInput.id);
         validLabel.appendText(' Valid');
         const skipLabel = decisionsEl.createEl('label');
         const skipInput = skipLabel.createEl('input', { type: 'checkbox' });
+        skipInput.id = `app-inventory-skip-${index}`;
+        skipInput.setAttribute('aria-label', `Skip ${item.app.name}`);
+        skipLabel.setAttribute('for', skipInput.id);
         skipLabel.appendText(' Skip');
 
         this.validInputs[index] = validInput;
@@ -140,10 +130,7 @@ export class BatchReviewModal extends Modal {
         });
 
         if (item.reasons && item.reasons.length > 0) {
-            const reasonsEl = card.createDiv({ cls: 'app-inventory-review-reasons' });
-            reasonsEl.style.fontSize = '0.85em';
-            reasonsEl.style.opacity = '0.75';
-            reasonsEl.style.marginTop = '4px';
+            const reasonsEl = card.createDiv({ cls: 'app-inventory-card-meta app-inventory-badge app-inventory-review-reasons' });
             reasonsEl.textContent = item.reasons.join(' · ');
         }
         const hintParts: string[] = [];
@@ -155,22 +142,14 @@ export class BatchReviewModal extends Modal {
             if (item.hints.storeDescription) hintParts.push(item.hints.storeDescription);
         }
         if (hintParts.length > 0) {
-            const hintsEl = card.createDiv({ cls: 'app-inventory-review-hints' });
-            hintsEl.style.fontSize = '0.8em';
-            hintsEl.style.opacity = '0.65';
-            hintsEl.style.marginTop = '2px';
+            const hintsEl = card.createDiv({ cls: 'app-inventory-card-meta app-inventory-review-hints' });
             hintsEl.textContent = hintParts.join(' · ');
         }
 
-        const urlField = card.createDiv();
-        urlField.style.marginTop = '8px';
-        const urlLabelRow = urlField.createDiv();
-        const urlLabel = urlLabelRow.createEl('label', { text: 'URL' });
-        urlLabel.style.display = 'inline-block';
-        urlLabel.style.fontSize = '0.85em';
-        const openLink = urlLabelRow.createEl('a', { text: 'open' });
-        openLink.style.marginLeft = '8px';
-        openLink.style.fontSize = '0.85em';
+        const urlField = card.createDiv({ cls: 'app-inventory-field' });
+        const urlLabelRow = urlField.createDiv({ cls: 'app-inventory-url-row' });
+        const urlLabel = urlLabelRow.createEl('label', { text: 'URL', cls: 'app-inventory-field-label-inline' });
+        const openLink = urlLabelRow.createEl('a', { text: 'open', cls: 'app-inventory-open-link' });
         openLink.target = '_blank';
         openLink.rel = 'noopener noreferrer';
         const updateOpenLink = () => {
@@ -187,8 +166,11 @@ export class BatchReviewModal extends Modal {
             type: 'text',
             placeholder: 'https://',
             value: item.metadata.url,
+            cls: 'app-inventory-input',
         });
-        urlInput.style.width = '100%';
+        urlInput.id = `app-inventory-url-${index}`;
+        urlInput.setAttribute('aria-label', `URL for ${item.app.name}`);
+        urlLabel.setAttribute('for', urlInput.id);
         urlInput.addEventListener('input', () => {
             this.dirty = true;
             item.metadata.url = urlInput.value;
@@ -196,16 +178,16 @@ export class BatchReviewModal extends Modal {
         });
         updateOpenLink();
 
-        const tagsField = card.createDiv();
-        tagsField.style.marginTop = '8px';
-        const tagsLabel = tagsField.createEl('label', { text: 'Tags (comma-separated)' });
-        tagsLabel.style.display = 'block';
-        tagsLabel.style.fontSize = '0.85em';
+        const tagsField = card.createDiv({ cls: 'app-inventory-field' });
+        const tagsLabel = tagsField.createEl('label', { text: 'Tags (comma-separated)', cls: 'app-inventory-field-label' });
         const tagsInput = tagsField.createEl('input', {
             type: 'text',
             value: item.metadata.tags.join(', '),
+            cls: 'app-inventory-input',
         });
-        tagsInput.style.width = '100%';
+        tagsInput.id = `app-inventory-tags-${index}`;
+        tagsInput.setAttribute('aria-label', `Tags for ${item.app.name}`);
+        tagsLabel.setAttribute('for', tagsInput.id);
         tagsInput.addEventListener('input', () => {
             this.dirty = true;
             item.metadata.tags = tagsInput.value
@@ -214,25 +196,27 @@ export class BatchReviewModal extends Modal {
                 .filter(Boolean);
         });
 
-        const descriptionField = card.createDiv();
-        descriptionField.style.marginTop = '8px';
-        const descriptionLabel = descriptionField.createEl('label', { text: 'Description' });
-        descriptionLabel.style.display = 'block';
-        descriptionLabel.style.fontSize = '0.85em';
+        const descriptionField = card.createDiv({ cls: 'app-inventory-field' });
+        const descriptionLabel = descriptionField.createEl('label', { text: 'Description', cls: 'app-inventory-field-label' });
         const descriptionInput = descriptionField.createEl('textarea', {
             value: item.metadata.description,
+            cls: 'app-inventory-input',
         });
+        descriptionInput.id = `app-inventory-description-${index}`;
+        descriptionInput.setAttribute('aria-label', `Description for ${item.app.name}`);
+        descriptionLabel.setAttribute('for', descriptionInput.id);
         descriptionInput.rows = 2;
-        descriptionInput.style.width = '100%';
         descriptionInput.addEventListener('input', () => {
             this.dirty = true;
             item.metadata.description = descriptionInput.value;
         });
 
-        const fossField = card.createDiv();
-        fossField.style.marginTop = '8px';
+        const fossField = card.createDiv({ cls: 'app-inventory-field app-inventory-foss-row' });
         const fossLabel = fossField.createEl('label');
         const fossInput = fossLabel.createEl('input', { type: 'checkbox' });
+        fossInput.id = `app-inventory-foss-${index}`;
+        fossInput.setAttribute('aria-label', `FOSS / Open Source for ${item.app.name}`);
+        fossLabel.setAttribute('for', fossInput.id);
         fossInput.checked = item.metadata.foss;
         fossLabel.appendText(' FOSS / Open Source');
         fossInput.addEventListener('change', () => {
@@ -262,6 +246,9 @@ export class BatchReviewModal extends Modal {
     private updateSummary(): void {
         const { valid, skip, undecided } = summarizeDecisions(this.decisions);
         this.summaryEl.textContent = `${valid} valid · ${skip} skip · ${undecided} undecided`;
+        if (this.undecidedEl) {
+            this.undecidedEl.textContent = `${undecided} undecided`;
+        }
         if (this.confirmButton) {
             this.confirmButton.disabled = !canConfirm(this.decisions);
         }
@@ -285,11 +272,9 @@ export class BatchReviewModal extends Modal {
                     if (typeof card.scrollIntoView === 'function') {
                         card.scrollIntoView({ behavior: 'smooth', block: 'center' });
                     }
-                    card.style.outline = '2px solid var(--text-error, red)';
-                    card.style.outlineOffset = '2px';
+                    card.addClass('app-inventory-card-error');
                     setTimeout(() => {
-                        card.style.outline = '';
-                        card.style.outlineOffset = '';
+                        card.removeClass('app-inventory-card-error');
                     }, 2500);
                 }
                 return;
@@ -449,5 +434,76 @@ export class QuitDuringSyncModal extends Modal {
             this.resolved = true;
             this.onKeepSyncing();
         }
+    }
+}
+
+export class OrphanNotesModal extends Modal {
+    private notes: TFile[];
+    private resolved = false;
+    private onDone: () => void;
+
+    constructor(app: App, notes: TFile[], onDone: () => void = () => {}) {
+        super(app);
+        this.notes = notes;
+        this.onDone = onDone;
+    }
+
+    onOpen() {
+        const { contentEl } = this;
+        contentEl.empty();
+        contentEl.createEl('h2', { text: 'Orphaned application notes' });
+        contentEl.createEl('p', {
+            text: `${this.notes.length} note(s) in the apps folder have no matching installed application:`,
+        });
+        const list = contentEl.createEl('ul');
+        for (const note of this.notes.slice(0, 50)) {
+            list.createEl('li', { text: note.basename });
+        }
+        if (this.notes.length > 50) {
+            list.createEl('li', { text: `… and ${this.notes.length - 50} more` });
+        }
+        const buttonContainer = contentEl.createDiv({ cls: 'modal-button-container' });
+        const keepButton = buttonContainer.createEl('button', {
+            text: 'Keep',
+            cls: 'mod-cta',
+        });
+        keepButton.addEventListener('click', () => {
+            this.resolved = true;
+            this.close();
+        });
+        setTimeout(() => keepButton.focus(), 0);
+        buttonContainer.createEl('button', { text: `Delete ${this.notes.length} notes` })
+            .addEventListener('click', async () => {
+                let deleted = 0;
+                for (const note of this.notes) {
+                    try {
+                        const trash = (this.app.vault as any).trash;
+                        if (typeof trash === 'function') {
+                            try {
+                                await trash.call(this.app.vault, note, true);
+                            } catch {
+                                await this.app.vault.delete(note);
+                            }
+                        } else {
+                            await this.app.vault.delete(note);
+                        }
+                        deleted++;
+                    } catch (error) {
+                        console.error('Failed to delete orphan note:', error);
+                    }
+                }
+                new Notice(`Deleted ${deleted} orphaned note(s)`);
+                this.resolved = true;
+                this.close();
+            });
+    }
+
+    onClose() {
+        const { contentEl } = this;
+        contentEl.empty();
+        if (!this.resolved) {
+            this.resolved = true;
+        }
+        this.onDone();
     }
 }

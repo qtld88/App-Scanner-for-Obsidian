@@ -3,6 +3,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import * as path from 'path';
 import * as fs from 'fs';
+import { cleanAppName, normalizeAppName as normalizeAppNamePure } from './path-utils';
 
 const execFileAsync = promisify(execFile);
 
@@ -104,8 +105,8 @@ export class AppScanner {
         }
     }
 
-    async extractIcon(appName: string, appPath: string, iconFolder: string): Promise<string | null> {
-        const cleanName = appName.replace(/\s/g, '_').replace(/:/g, '');
+    async extractIcon(appName: string, appPath: string, iconFolder: string, preferredIconFile = ''): Promise<string | null> {
+        const cleanName = cleanAppName(appName);
         const iconFile = `${cleanName}_icon.png`;
         const iconPath = normalizePath(`${iconFolder}/${iconFile}`);
 
@@ -122,6 +123,17 @@ export class AppScanner {
         const fullIconPath = path.join(vaultPath, iconPath);
 
         try {
+            if (preferredIconFile) {
+                const preferredName = preferredIconFile.endsWith('.icns')
+                    ? preferredIconFile
+                    : `${preferredIconFile}.icns`;
+                const preferredPath = path.join(appPath, 'Contents', 'Resources', preferredName);
+                if (fs.existsSync(preferredPath)) {
+                    await execFileAsync('sips', ['-s', 'format', 'png', preferredPath, '--out', fullIconPath]);
+                    return iconFile;
+                }
+            }
+
             // Try to find .icns file
             const { stdout: icnsOut } = await execFileAsync('find', [
                 `${appPath}/Contents/Resources`,
@@ -168,10 +180,6 @@ export class AppScanner {
     }
 
     normalizeAppName(name: string): string {
-        return name
-            .replace(/:/g, '')
-            .toLowerCase()
-            .replace(/[\s_.-]/g, '_')
-            .replace(/^_+|_+$/g, '');
+        return normalizeAppNamePure(name);
     }
 }

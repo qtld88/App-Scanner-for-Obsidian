@@ -28,6 +28,7 @@ test('parseInfoPlist extracts bundle fields and strips category prefix', () => {
         CFBundleShortVersionString: '1.2.3',
         NSHumanReadableCopyright: '© Cobalt',
         LSApplicationCategoryType: 'public.app-category.productivity',
+        CFBundleIconFile: 'AppIcon',
         SUFeedURL: 'https://stonerl.github.io/Thaw/appcast.xml',
     });
     assert.deepEqual(parsed, {
@@ -36,6 +37,7 @@ test('parseInfoPlist extracts bundle fields and strips category prefix', () => {
         version: '1.2.3',
         copyright: '© Cobalt',
         category: 'productivity',
+        iconFile: 'AppIcon',
         feedUrl: 'https://stonerl.github.io/Thaw/appcast.xml',
     });
 });
@@ -47,6 +49,7 @@ test('parseInfoPlist defaults missing fields to empty strings and falls back to 
         version: '',
         copyright: '',
         category: '',
+        iconFile: '',
         feedUrl: '',
     });
     assert.deepEqual(parseInfoPlist(null), {
@@ -55,6 +58,7 @@ test('parseInfoPlist defaults missing fields to empty strings and falls back to 
         version: '',
         copyright: '',
         category: '',
+        iconFile: '',
         feedUrl: '',
     });
 });

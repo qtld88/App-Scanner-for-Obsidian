@@ -1,0 +1,100 @@
+.app-inventory-review-modal {
+    max-width: 720px;
+}
+
+.app-inventory-review-content {
+    max-height: 70vh;
+    overflow-y: auto;
+}
+
+.app-inventory-counter {
+    font-weight: 600;
+}
+
+.app-inventory-review-card {
+    background: var(--background-secondary);
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 8px;
+    padding: 12px;
+    margin-bottom: 12px;
+}
+
+.app-inventory-card-error {
+    outline: 2px solid var(--text-error, red);
+    outline-offset: 2px;
+}
+
+.app-inventory-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+}
+
+.app-inventory-card-title {
+    font-weight: 700;
+}
+
+.app-inventory-decisions {
+    display: flex;
+    gap: 12px;
+}
+
+.app-inventory-card-meta {
+    font-size: 0.85em;
+    opacity: 0.7;
+    margin-top: 4px;
+}
+
+.app-inventory-badge {
+    display: inline-block;
+    background: var(--background-modifier-hover);
+    border-radius: 4px;
+    padding: 1px 6px;
+}
+
+.app-inventory-field {
+    margin-top: 8px;
+}
+
+.app-inventory-field-label {
+    display: block;
+    font-size: 0.85em;
+}
+
+.app-inventory-field-label-inline {
+    display: inline-block;
+    font-size: 0.85em;
+}
+
+.app-inventory-url-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.app-inventory-open-link {
+    font-size: 0.85em;
+}
+
+.app-inventory-input {
+    width: 100%;
+}
+
+.app-inventory-foss-row {
+    margin-top: 8px;
+}
+
+.app-inventory-footer {
+    position: sticky;
+    bottom: 0;
+    background: var(--background-primary);
+    padding-top: 8px;
+    z-index: 1;
+}
+
+.app-inventory-undecided {
+    margin-left: 8px;
+    font-size: 0.85em;
+    opacity: 0.8;
+}

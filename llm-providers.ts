@@ -73,6 +73,55 @@ function chatBody(model: string, prompt: string): Record<string, unknown> {
     };
 }
 
+export function buildPingRequest(
+    provider: Provider,
+    opts: { apiKey: string; ollamaUrl: string },
+): LLMRequest {
+    const { apiKey, ollamaUrl } = opts;
+    switch (provider) {
+        case 'ollama':
+            return { url: `${ollamaUrl}/api/tags`, method: 'GET', headers: {}, body: '' };
+        case 'opencode':
+            return {
+                url: 'https://opencode.ai/zen/v1/models',
+                method: 'GET',
+                headers: { Authorization: `Bearer ${apiKey}` },
+                body: '',
+            };
+        case 'opencode-go':
+            return {
+                url: 'https://opencode.ai/inference/go/v1/models',
+                method: 'GET',
+                headers: {
+                    Authorization: `Bearer ${apiKey}`,
+                    'x-opencode-session': OPENCODE_SESSION_ID,
+                },
+                body: '',
+            };
+        case 'gemini':
+            return {
+                url: 'https://generativelanguage.googleapis.com/v1beta/models',
+                method: 'GET',
+                headers: { 'x-goog-api-key': apiKey },
+                body: '',
+            };
+        case 'claude':
+            return {
+                url: 'https://api.anthropic.com/v1/models',
+                method: 'GET',
+                headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
+                body: '',
+            };
+        case 'openai':
+            return {
+                url: 'https://api.openai.com/v1/models',
+                method: 'GET',
+                headers: { Authorization: `Bearer ${apiKey}` },
+                body: '',
+            };
+    }
+}
+
 export function buildLLMRequest(provider: Provider, opts: LLMRequestOptions): LLMRequest {
     const { model, apiKey, prompt, ollamaUrl } = opts;
 

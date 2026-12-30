@@ -6,6 +6,7 @@ import {
     PROVIDERS,
     applyVerifiedUrl,
     buildLLMRequest,
+    buildPingRequest,
     decideMetadataOutcome,
     describeReviewReasons,
     normalizeMetadata,
@@ -450,4 +451,31 @@ test('describeReviewReasons lists queue causes', () => {
         describeReviewReasons({ ...metadata, url: 'ftp://x' }, true, false, hints),
         ['unverified URL'],
     );
+});
+
+test('buildPingRequest builds provider-specific health check requests', () => {
+    const ollama = buildPingRequest('ollama', { apiKey: '', ollamaUrl: 'http://localhost:11434' });
+    assert.equal(ollama.url, 'http://localhost:11434/api/tags');
+    assert.equal(ollama.method, 'GET');
+
+    const zen = buildPingRequest('opencode', { apiKey: 'k', ollamaUrl: '' });
+    assert.equal(zen.url, 'https://opencode.ai/zen/v1/models');
+    assert.equal(zen.headers.Authorization, 'Bearer k');
+
+    const go = buildPingRequest('opencode-go', { apiKey: 'k', ollamaUrl: '' });
+    assert.equal(go.url, 'https://opencode.ai/inference/go/v1/models');
+    assert.equal(go.headers.Authorization, 'Bearer k');
+
+    const gemini = buildPingRequest('gemini', { apiKey: 'g', ollamaUrl: '' });
+    assert.equal(gemini.url, 'https://generativelanguage.googleapis.com/v1beta/models');
+    assert.equal(gemini.headers['x-goog-api-key'], 'g');
+
+    const claude = buildPingRequest('claude', { apiKey: 'c', ollamaUrl: '' });
+    assert.equal(claude.url, 'https://api.anthropic.com/v1/models');
+    assert.equal(claude.headers['x-api-key'], 'c');
+    assert.equal(claude.headers['anthropic-version'], '2023-06-01');
+
+    const openai = buildPingRequest('openai', { apiKey: 'o', ollamaUrl: '' });
+    assert.equal(openai.url, 'https://api.openai.com/v1/models');
+    assert.equal(openai.headers.Authorization, 'Bearer o');
 });
