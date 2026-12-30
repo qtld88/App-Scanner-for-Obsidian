@@ -11,7 +11,8 @@ import {
     needsReview,
 } from './llm-providers';
 import { AppScanner, Application } from './app-scanner';
-import { AppMetadataModal, QuitDuringSyncModal, RetryModal } from './modals';
+import { BatchReviewModal, QuitDuringSyncModal } from './modals';
+import type { BatchReviewItem } from './modals';
 import { AppHints, emptyHints } from './app-hints';
 import { collectAppHints } from './app-enricher';
 import { buildNoteContent } from './note-content';
@@ -497,24 +498,97 @@ export default class AppInventoryPlugin extends Plugin {
             let added = 0;
             let skipped = 0;
             let processed = 0;
+            const pendingReview: BatchReviewItem[] = [];
 
             for (const app of missing) {
                 processed++;
                 const progress = formatSyncStatus(processed, missing.length, app.name);
                 notice.setMessage(progress);
                 this.showProgress(progress);
-                
-                const result = await this.processNewApp(app);
-                if (result) {
-                    added++;
-                } else {
-                    skipped++;
+
+                let hints: AppHints = emptyHints();
+                try {
+                    hints = await collectAppHints(app);
+                } catch (error) {
+                    console.error('Failed to collect app hints:', error);
                 }
+
+                if (!this.settings.useLLM) {
+                    pendingReview.push({
+                        app,
+                        metadata: {
+                            tags: [],
+                            url: hints.website ?? '',
+                            foss: false,
+                            description: '',
+                            uncertain: false,
+                        },
+                    });
+                    continue;
+                }
+
+                let metadata = await this.llmService.queryAppInfo(app.name, hints);
+                if (metadata && !this.settings.reviewBeforeSaving && !needsReview(metadata)) {
+                    try {
+                        if (await this.createAppNote(app, metadata)) {
+                            added++;
+                        } else {
+                            skipped++;
+                        }
+                    } catch (error) {
+                        this.handleNoteError(app, error);
+                        skipped++;
+                    }
+                    continue;
+                }
+
+                if (!metadata) {
+                    metadata = hints.website
+                        ? {
+                            tags: [],
+                            url: hints.website,
+                            foss: false,
+                            description: '',
+                            uncertain: true,
+                        }
+                        : {
+                            tags: [],
+                            url: '',
+                            foss: false,
+                            description: '',
+                            uncertain: false,
+                        };
+                }
+                pendingReview.push({ app, metadata });
             }
 
             if (orphaned.length > 0) {
                 notice.setMessage(`Found ${orphaned.length} orphaned notes`);
                 // Could add option to delete these
+            }
+
+            if (pendingReview.length > 0) {
+                const waitingText = `App inventory: ${pendingReview.length} app(s) waiting for review`;
+                notice.setMessage(waitingText);
+                this.showProgress(waitingText);
+                const outcome = await this.openBatchReview(pendingReview);
+                if (outcome.confirmed) {
+                    for (const item of outcome.valid) {
+                        try {
+                            if (await this.createAppNote(item.app, item.metadata)) {
+                                added++;
+                            } else {
+                                skipped++;
+                            }
+                        } catch (error) {
+                            this.handleNoteError(item.app, error);
+                            skipped++;
+                        }
+                    }
+                    skipped += pendingReview.length - outcome.valid.length;
+                } else {
+                    skipped += pendingReview.length;
+                }
             }
 
             notice.hide();
@@ -568,78 +642,20 @@ export default class AppInventoryPlugin extends Plugin {
         });
     }
 
-    private async processNewApp(app: Application): Promise<boolean> {
-        return new Promise(async (resolve) => {
-            try {
-                let metadata: AppMetadata | null = null;
-                let hints: AppHints = emptyHints();
-                try {
-                    hints = await collectAppHints(app);
-                } catch (error) {
-                    console.error('Failed to collect app hints:', error);
-                }
-
-                if (this.settings.useLLM) {
-                    metadata = await this.llmService.queryAppInfo(app.name, hints);
-                    
-                    if (metadata && !this.settings.reviewBeforeSaving && !needsReview(metadata)) {
-                        return resolve(await this.createAppNote(app, metadata));
-                    }
-                    
-                    if (!metadata) {
-                        const retry = await this.showRetryDialog();
-                        if (retry === 'retry') {
-                            return resolve(await this.processNewApp(app));
-                        } else if (retry === 'skip') {
-                            return resolve(false);
-                        }
-                        // If 'manual', continue with null metadata
-                    }
-                } else if (hints.website) {
-                    metadata = {
-                        tags: [],
-                        url: hints.website,
-                        foss: false,
-                        description: '',
-                        uncertain: false,
-                    };
-                }
-
-                new AppMetadataModal(
-                    this.app,
-                    app.name,
-                    metadata,
-                    async (finalMetadata) => {
-                        try {
-                            resolve(await this.createAppNote(app, finalMetadata));
-                        } catch (error) {
-                            this.handleNoteError(app, error);
-                            resolve(false);
-                        }
-                    },
-                    () => resolve(false)
-                ).open();
-            } catch (error) {
-                this.handleNoteError(app, error);
-                resolve(false);
-            }
+    private openBatchReview(items: BatchReviewItem[]): Promise<{ confirmed: boolean; valid: BatchReviewItem[] }> {
+        return new Promise((resolve) => {
+            new BatchReviewModal(
+                this.app,
+                items,
+                (valid) => resolve({ confirmed: true, valid }),
+                () => resolve({ confirmed: false, valid: [] })
+            ).open();
         });
     }
 
     private handleNoteError(app: Application, error: any): void {
         console.error('Failed to create note:', error);
         new Notice(`Failed to create note for ${app.name}: ${error.message}`);
-    }
-
-    private async showRetryDialog(): Promise<'retry' | 'manual' | 'skip'> {
-        return new Promise((resolve) => {
-            new RetryModal(
-                this.app,
-                () => resolve('retry'),
-                () => resolve('manual'),
-                () => resolve('skip')
-            ).open();
-        });
     }
 
     private async createAppNote(app: Application, metadata: AppMetadata): Promise<boolean> {

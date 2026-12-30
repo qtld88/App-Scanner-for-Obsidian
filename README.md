@@ -12,9 +12,9 @@ Plugin id: `app-inventory`
   - Official website URLs
   - FOSS/Open Source status
   - Brief descriptions
-- 💾 **Auto-save by default**: Notes are created automatically when the LLM is confident; the review modal opens only when the LLM is uncertain or a field is missing
+- 💾 **Auto-save + batch review**: Notes are created automatically when the LLM is confident; apps that are uncertain or missing fields are collected and shown in one batch review window at the end of the sync
 - 🔗 **No invented URLs**: the plugin never keeps an unverified LLM-guessed URL — it uses the verified site (Info.plist/feed/domain/iTunes) if known, else the GitHub repo link, else leaves the URL empty and asks for review
-- 🔎 **Bundle inspection and online lookups**: Reads each app's `Info.plist` (bundle id, version, category, update feed), its `codesign` signer, and enriches the prompt with App Store (iTunes lookup), GitHub search scored against bundle id, homepage and codesign signer (parked/tiny domain pages are rejected); ambiguous GitHub matches force the review modal
+- 🔎 **Bundle inspection and online lookups**: Reads each app's `Info.plist` (bundle id, version, category, update feed), its `codesign` signer, and enriches the prompt with App Store (iTunes lookup), GitHub search scored against bundle id, homepage and codesign signer (parked/tiny domain pages are rejected); ambiguous GitHub matches send the app to the batch review window
 - 🎨 **Icon Extraction**: Automatically extracts and stores application icons
 - 📅 **Scheduled Sync**: Optional automatic synchronization at configurable intervals
 - 🚫 **Blacklist Support**: Filter out unwanted applications (e.g., uninstallers)
@@ -80,7 +80,7 @@ Navigate to **Settings → Community Plugins → Application Inventory** to conf
 - **Ollama URL**: Your Ollama instance URL (default: `http://localhost:11434`)
 - **API key**: Required for every provider except Ollama, hidden input, stored in the plugin settings
 - **Model**: Model to use for metadata generation (defaults per provider in the table above)
-- **Review before saving**: Always show the review modal before creating a note. When off (default), notes are created automatically unless the LLM is uncertain or a field is missing
+- **Review before saving**: Queue every new app in the review window instead of creating it automatically. When off (default), confident complete apps are created automatically and only uncertain or incomplete apps go to the batch review window at the end of the sync
 
 ### Automatic Sync
 - **Enable Automatic Sync**: Schedule regular syncs
@@ -97,9 +97,10 @@ Navigate to **Settings → Community Plugins → Application Inventory** to conf
 2. For each new app:
    - AI generates metadata (if enabled)
    - If the LLM is confident and the metadata is complete, the note is saved automatically
-   - Otherwise the review modal appears, pre-filled with the suggestions: review/edit, then Save or Skip
-   - The official URL is optional in the review modal: leave it empty (the default `https://` placeholder is cleared) and the note is created without a link line
-3. Application note is created with:
+   - Otherwise the app is queued for review (no per-app dialog during the scan)
+3. If apps were queued, one **batch review window** opens at the end of the sync, listing every queued app with its suggested URL, tags, description and FOSS flag. Mark each app as Valid or Skip (or use Validate all / Skip all), edit the fields if needed, then click Confirm to create the Valid notes; closing the window (X/Esc) creates nothing. Confirm stays disabled while any app is undecided.
+   - The official URL is optional in the review window: leave it empty (or a bare `https://` placeholder) and the note is created without a link line
+4. Application note is created with:
    - YAML frontmatter (tags, type, FOSS status)
    - Link to official website
    - Embedded icon

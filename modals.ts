@@ -1,127 +1,224 @@
-import { App, Modal, Notice, Setting } from 'obsidian';
-import { AppMetadata } from './llm-providers';
+import { App, Modal, Notice } from 'obsidian';
+import type { AppMetadata } from './llm-providers';
+import type { Application } from './app-scanner';
+import {
+    ReviewDecision,
+    bulkDecisions,
+    canConfirm,
+    normalizeUrlInput,
+    summarizeDecisions,
+} from './review-batch';
 
-export class AppMetadataModal extends Modal {
-    private metadata: AppMetadata;
-    private appName: string;
-    private onSubmit: (metadata: AppMetadata) => void;
-    private onSkip: () => void;
+export interface BatchReviewItem {
+    app: Application;
+    metadata: AppMetadata;
+}
+
+export class BatchReviewModal extends Modal {
+    private items: BatchReviewItem[];
+    private decisions: ReviewDecision[];
+    private onDone: (valid: BatchReviewItem[]) => void;
+    private onCancel: () => void;
     private resolved = false;
+    private summaryEl: HTMLElement;
+    private confirmButton: HTMLButtonElement;
+    private validInputs: HTMLInputElement[] = [];
+    private skipInputs: HTMLInputElement[] = [];
 
     constructor(
         app: App,
-        appName: string,
-        suggestedMetadata: AppMetadata | null,
-        onSubmit: (metadata: AppMetadata) => void,
-        onSkip: () => void
+        items: BatchReviewItem[],
+        onDone: (valid: BatchReviewItem[]) => void,
+        onCancel: () => void
     ) {
         super(app);
-        this.appName = appName;
-        this.onSubmit = onSubmit;
-        this.onSkip = onSkip;
-        
-        if (suggestedMetadata) {
-            this.metadata = { ...suggestedMetadata };
-        } else {
-            this.metadata = {
-                tags: [],
-                url: '',
-                foss: false,
-                description: '',
-                uncertain: false
-            };
-        }
+        this.items = items;
+        this.decisions = items.map(() => null);
+        this.onDone = onDone;
+        this.onCancel = onCancel;
     }
 
     onOpen() {
-        const { contentEl } = this;
+        const { contentEl, modalEl } = this;
         contentEl.empty();
+        modalEl.addClass('app-inventory-review-modal');
+        modalEl.style.maxWidth = '720px';
+        contentEl.style.maxHeight = '70vh';
+        contentEl.style.overflowY = 'auto';
 
-        contentEl.createEl('h2', { text: `Application: ${this.appName}` });
+        contentEl.createEl('h2', { text: `Review ${this.items.length} applications` });
+        this.summaryEl = contentEl.createEl('p');
 
-        if (this.metadata.tags.length > 0) {
-            contentEl.createEl('p', { 
-                text: 'LLM suggestions are pre-filled. Modify as needed.',
-                cls: 'mod-warning'
-            });
-        }
+        const topRow = contentEl.createDiv({ cls: 'modal-button-container' });
+        topRow.createEl('button', { text: 'Validate all' })
+            .addEventListener('click', () => this.applyBulk('valid'));
+        topRow.createEl('button', { text: 'Skip all' })
+            .addEventListener('click', () => this.applyBulk('skip'));
 
-        // Tags input
-        new Setting(contentEl)
-            .setName('Tags')
-            .setDesc('Comma-separated tags')
-            .addText(text => text
-                .setValue(this.metadata.tags.join(', '))
-                .onChange(value => {
-                    this.metadata.tags = value.split(',').map(t => t.trim()).filter(Boolean);
-                }));
+        this.items.forEach((item, index) => this.renderCard(contentEl, item, index));
 
-        // URL input
-        new Setting(contentEl)
-            .setName('Official URL')
-            .setDesc('Optional')
-            .addText(text => text
-                .setPlaceholder('https://')
-                .setValue(this.metadata.url)
-                .onChange(value => {
-                    this.metadata.url = value;
-                }));
+        const footer = contentEl.createDiv({ cls: 'modal-button-container' });
+        this.confirmButton = footer.createEl('button', { text: 'Confirm', cls: 'mod-cta' });
+        this.confirmButton.addEventListener('click', () => this.handleConfirm());
 
-        // FOSS toggle
-        new Setting(contentEl)
-            .setName('FOSS/Open Source')
-            .addToggle(toggle => toggle
-                .setValue(this.metadata.foss)
-                .onChange(value => {
-                    this.metadata.foss = value;
-                }));
+        this.updateSummary();
+    }
 
-        // Description textarea
-        new Setting(contentEl)
-            .setName('Description')
-            .setDesc('Brief description of the application')
-            .addTextArea(text => {
-                text.setValue(this.metadata.description)
-                    .onChange(value => {
-                        this.metadata.description = value;
-                    });
-                text.inputEl.rows = 4;
-                text.inputEl.style.width = '100%';
-            });
+    private renderCard(parent: HTMLElement, item: BatchReviewItem, index: number): void {
+        const card = parent.createDiv({ cls: 'app-inventory-review-card' });
+        card.style.background = 'var(--background-secondary)';
+        card.style.border = '1px solid var(--background-modifier-border)';
+        card.style.borderRadius = '8px';
+        card.style.padding = '12px';
+        card.style.marginBottom = '12px';
 
-        // Buttons
-        const buttonContainer = contentEl.createDiv({ cls: 'modal-button-container' });
-        
-        buttonContainer.createEl('button', { text: 'Skip' })
-            .addEventListener('click', () => {
-                this.resolved = true;
-                this.close();
-                this.onSkip();
-            });
+        const header = card.createDiv();
+        header.style.display = 'flex';
+        header.style.justifyContent = 'space-between';
+        header.style.alignItems = 'center';
+        header.style.gap = '8px';
 
-        buttonContainer.createEl('button', { 
-            text: 'Save',
-            cls: 'mod-cta'
-        }).addEventListener('click', () => {
-            if (this.validateMetadata()) {
-                this.resolved = true;
-                this.close();
-                this.onSubmit(this.metadata);
+        const nameEl = header.createDiv();
+        nameEl.style.fontWeight = 'bold';
+        nameEl.textContent = item.app.name;
+
+        const decisionsEl = header.createDiv();
+        decisionsEl.style.display = 'flex';
+        decisionsEl.style.gap = '12px';
+
+        const validLabel = decisionsEl.createEl('label');
+        const validInput = validLabel.createEl('input', { type: 'checkbox' });
+        validLabel.appendText(' Valid');
+        const skipLabel = decisionsEl.createEl('label');
+        const skipInput = skipLabel.createEl('input', { type: 'checkbox' });
+        skipLabel.appendText(' Skip');
+
+        this.validInputs[index] = validInput;
+        this.skipInputs[index] = skipInput;
+
+        validInput.addEventListener('change', () => {
+            if (validInput.checked) {
+                skipInput.checked = false;
+                this.decisions[index] = 'valid';
+            } else {
+                this.decisions[index] = null;
             }
+            this.updateSummary();
+        });
+
+        skipInput.addEventListener('change', () => {
+            if (skipInput.checked) {
+                validInput.checked = false;
+                this.decisions[index] = 'skip';
+            } else {
+                this.decisions[index] = null;
+            }
+            this.updateSummary();
+        });
+
+        const urlField = card.createDiv();
+        urlField.style.marginTop = '8px';
+        const urlLabel = urlField.createEl('label', { text: 'URL' });
+        urlLabel.style.display = 'block';
+        urlLabel.style.fontSize = '0.85em';
+        const urlInput = urlField.createEl('input', {
+            type: 'text',
+            placeholder: 'https://',
+            value: item.metadata.url,
+        });
+        urlInput.style.width = '100%';
+        urlInput.addEventListener('input', () => {
+            item.metadata.url = urlInput.value;
+        });
+
+        const tagsField = card.createDiv();
+        tagsField.style.marginTop = '8px';
+        const tagsLabel = tagsField.createEl('label', { text: 'Tags (comma-separated)' });
+        tagsLabel.style.display = 'block';
+        tagsLabel.style.fontSize = '0.85em';
+        const tagsInput = tagsField.createEl('input', {
+            type: 'text',
+            value: item.metadata.tags.join(', '),
+        });
+        tagsInput.style.width = '100%';
+        tagsInput.addEventListener('input', () => {
+            item.metadata.tags = tagsInput.value
+                .split(',')
+                .map(tag => tag.trim())
+                .filter(Boolean);
+        });
+
+        const descriptionField = card.createDiv();
+        descriptionField.style.marginTop = '8px';
+        const descriptionLabel = descriptionField.createEl('label', { text: 'Description' });
+        descriptionLabel.style.display = 'block';
+        descriptionLabel.style.fontSize = '0.85em';
+        const descriptionInput = descriptionField.createEl('textarea', {
+            value: item.metadata.description,
+        });
+        descriptionInput.rows = 2;
+        descriptionInput.style.width = '100%';
+        descriptionInput.addEventListener('input', () => {
+            item.metadata.description = descriptionInput.value;
+        });
+
+        const fossField = card.createDiv();
+        fossField.style.marginTop = '8px';
+        const fossLabel = fossField.createEl('label');
+        const fossInput = fossLabel.createEl('input', { type: 'checkbox' });
+        fossInput.checked = item.metadata.foss;
+        fossLabel.appendText(' FOSS / Open Source');
+        fossInput.addEventListener('change', () => {
+            item.metadata.foss = fossInput.checked;
         });
     }
 
-    private validateMetadata(): boolean {
-        let url = this.metadata.url.trim();
-        if (url === 'https://' || url === 'http://') {
-            url = '';
+    private applyBulk(choice: 'valid' | 'skip'): void {
+        this.decisions = bulkDecisions(this.items.length, choice);
+        this.syncDecisionCheckboxes();
+        this.updateSummary();
+    }
+
+    private syncDecisionCheckboxes(): void {
+        for (let i = 0; i < this.decisions.length; i++) {
+            if (this.validInputs[i]) {
+                this.validInputs[i].checked = this.decisions[i] === 'valid';
+            }
+            if (this.skipInputs[i]) {
+                this.skipInputs[i].checked = this.decisions[i] === 'skip';
+            }
         }
-        if (url !== '' && !/^https?:\/\//i.test(url)) {
-            new Notice('URL must start with http:// or https://');
-            return false;
+    }
+
+    private updateSummary(): void {
+        const { valid, skip, undecided } = summarizeDecisions(this.decisions);
+        this.summaryEl.textContent = `${valid} valid · ${skip} skip · ${undecided} undecided`;
+        if (this.confirmButton) {
+            this.confirmButton.disabled = !canConfirm(this.decisions);
         }
-        this.metadata.url = url;
-        return true;
+    }
+
+    private handleConfirm(): void {
+        if (!canConfirm(this.decisions)) {
+            return;
+        }
+        const valid: BatchReviewItem[] = [];
+        for (let i = 0; i < this.items.length; i++) {
+            if (this.decisions[i] !== 'valid') {
+                continue;
+            }
+            const item = this.items[i];
+            const normalized = normalizeUrlInput(item.metadata.url);
+            if (!normalized.valid) {
+                new Notice(`Invalid URL for ${item.app.name}: must start with http:// or https://`);
+                return;
+            }
+            item.metadata.url = normalized.url;
+            valid.push(item);
+        }
+        this.resolved = true;
+        this.close();
+        this.onDone(valid);
     }
 
     onClose() {
@@ -129,59 +226,8 @@ export class AppMetadataModal extends Modal {
         contentEl.empty();
         if (!this.resolved) {
             this.resolved = true;
-            this.onSkip();
+            this.onCancel();
         }
-    }
-}
-
-export class RetryModal extends Modal {
-    private onRetry: () => void;
-    private onManual: () => void;
-    private onSkip: () => void;
-
-    constructor(
-        app: App,
-        onRetry: () => void,
-        onManual: () => void,
-        onSkip: () => void
-    ) {
-        super(app);
-        this.onRetry = onRetry;
-        this.onManual = onManual;
-        this.onSkip = onSkip;
-    }
-
-    onOpen() {
-        const { contentEl } = this;
-        contentEl.empty();
-
-        contentEl.createEl('h2', { text: 'LLM Query Failed' });
-        contentEl.createEl('p', { text: 'The LLM query failed. What would you like to do?' });
-
-        const buttonContainer = contentEl.createDiv({ cls: 'modal-button-container' });
-        
-        buttonContainer.createEl('button', { text: 'Retry' })
-            .addEventListener('click', () => {
-                this.close();
-                this.onRetry();
-            });
-
-        buttonContainer.createEl('button', { text: 'Manual Entry' })
-            .addEventListener('click', () => {
-                this.close();
-                this.onManual();
-            });
-
-        buttonContainer.createEl('button', { text: 'Skip' })
-            .addEventListener('click', () => {
-                this.close();
-                this.onSkip();
-            });
-    }
-
-    onClose() {
-        const { contentEl } = this;
-        contentEl.empty();
     }
 }
 
