@@ -142,6 +142,7 @@ export async function collectAppHints(app: { name: string; path: string }): Prom
             appName: app.name,
             bundleId: hints.bundleId,
             domain: domain || null,
+            signer: hints.signer,
         });
         if (!picked.ambiguous && picked.githubUrl) {
             hints.githubUrl = picked.githubUrl;

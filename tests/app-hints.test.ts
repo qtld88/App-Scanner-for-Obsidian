@@ -97,21 +97,21 @@ test('scoreGithubRepo matches bundle org, homepage domain and repo name', () => 
     assert.equal(
         scoreGithubRepo(
             { full_name: 'tangency-labs/solidcraft', homepage: 'https://solidcraft.io' },
-            { appName: 'SolidCraft', bundleId: 'io.tangencylabs.solidcraft', domain: 'tangencylabs.io' },
+            { appName: 'SolidCraft', bundleId: 'io.tangencylabs.solidcraft', domain: 'tangencylabs.io', signer: '' },
         ),
         4,
     );
     assert.equal(
         scoreGithubRepo(
             { full_name: 'cobaltfilms/AlphaReplica', homepage: 'https://cobaltfilms.be' },
-            { appName: 'AlphaReplica', bundleId: 'be.cobaltfilms.alphareplica', domain: 'cobaltfilms.be' },
+            { appName: 'AlphaReplica', bundleId: 'be.cobaltfilms.alphareplica', domain: 'cobaltfilms.be', signer: '' },
         ),
         6,
     );
     assert.equal(
         scoreGithubRepo(
             { full_name: 'unrelated/thing', homepage: null },
-            { appName: 'SolidCraft', bundleId: 'io.tangencylabs.solidcraft', domain: null },
+            { appName: 'SolidCraft', bundleId: 'io.tangencylabs.solidcraft', domain: null, signer: '' },
         ),
         0,
     );
@@ -126,6 +126,7 @@ test('pickGithubRepo picks AlphaReplica by org and name', () => {
         appName: 'AlphaReplica',
         bundleId: 'be.cobaltfilms.alphareplica',
         domain: 'cobaltfilms.be',
+        signer: '',
     });
     assert.equal(picked.ambiguous, false);
     assert.equal(picked.githubUrl, 'https://github.com/cobaltfilms/AlphaReplica');
@@ -136,7 +137,7 @@ test('pickGithubRepo picks AlphaReplica by org and name', () => {
 test('pickGithubRepo picks SolidCraft by normalized org and name', () => {
     const picked = pickGithubRepo(
         [{ full_name: 'tangency-labs/solidcraft', homepage: 'https://solidcraft.io', description: 'CAD app' }],
-        { appName: 'SolidCraft', bundleId: 'io.tangencylabs.solidcraft', domain: 'tangencylabs.io' },
+        { appName: 'SolidCraft', bundleId: 'io.tangencylabs.solidcraft', domain: 'tangencylabs.io', signer: '' },
     );
     assert.equal(picked.ambiguous, false);
     assert.equal(picked.githubUrl, 'https://github.com/tangency-labs/solidcraft');
@@ -149,7 +150,7 @@ test('pickGithubRepo prefers the real owner for Thaw', () => {
             { full_name: 'stonerl/Thaw', homepage: 'https://stonerl.github.io/Thaw/', description: 'Menu bar manager' },
             { full_name: 'thaw-app/Thaw', homepage: null, description: 'Fork' },
         ],
-        { appName: 'Thaw', bundleId: 'com.stonerl.Thaw', domain: 'stonerl.github.io' },
+        { appName: 'Thaw', bundleId: 'com.stonerl.Thaw', domain: 'stonerl.github.io', signer: '' },
     );
     assert.equal(picked.ambiguous, false);
     assert.equal(picked.githubUrl, 'https://github.com/stonerl/Thaw');
@@ -159,7 +160,7 @@ test('pickGithubRepo prefers the real owner for Thaw', () => {
 test('pickGithubRepo flags ambiguous matches', () => {
     const noMatch = pickGithubRepo(
         [{ full_name: 'other/thing', homepage: null, description: '' }],
-        { appName: 'Foo', bundleId: 'com.acme.foo', domain: null },
+        { appName: 'Foo', bundleId: 'com.acme.foo', domain: null, signer: '' },
     );
     assert.equal(noMatch.ambiguous, true);
     assert.equal(noMatch.githubUrl, '');
@@ -169,12 +170,12 @@ test('pickGithubRepo flags ambiguous matches', () => {
             { full_name: 'acme/Foo', homepage: null, description: 'a' },
             { full_name: 'other/Foo', homepage: null, description: 'b' },
         ],
-        { appName: 'Foo', bundleId: 'com.zzz.foo', domain: null },
+        { appName: 'Foo', bundleId: 'com.zzz.foo', domain: null, signer: '' },
     );
     assert.equal(tie.ambiguous, true);
     assert.equal(tie.githubUrl, '');
 
-    const empty = pickGithubRepo([], { appName: 'Foo', bundleId: '', domain: null });
+    const empty = pickGithubRepo([], { appName: 'Foo', bundleId: '', domain: null, signer: '' });
     assert.equal(empty.ambiguous, true);
 });
 
@@ -223,35 +224,84 @@ test('scoreGithubRepo gives +2 for exact repo name match', () => {
     assert.equal(
         scoreGithubRepo(
             { full_name: 'darrylmorley/whatcable', homepage: 'https://whatcable.uk' },
-            { appName: 'WhatCable', bundleId: 'com.bitmoor.whatcable', domain: null },
+            { appName: 'WhatCable', bundleId: 'com.bitmoor.whatcable', domain: null, signer: '' },
         ),
         2,
     );
     assert.equal(
         scoreGithubRepo(
             { full_name: 'someone/whatcable-linux', homepage: null },
-            { appName: 'WhatCable', bundleId: 'com.bitmoor.whatcable', domain: null },
+            { appName: 'WhatCable', bundleId: 'com.bitmoor.whatcable', domain: null, signer: '' },
         ),
         0,
     );
 });
 
-test('pickGithubRepo picks WhatCable by exact name only and skips unrelated repo', () => {
+test('pickGithubRepo picks WhatCable using the codesign signer among exact-name ties', () => {
     const picked = pickGithubRepo(
         [
+            {
+                full_name: 'rgerstlauer/WhatCable',
+                homepage: '',
+                description: 'Real-time detection',
+            },
             {
                 full_name: 'darrylmorley/whatcable',
                 homepage: 'https://whatcable.uk',
                 description: 'macOS menu bar app that tells you what each USB-C cable does',
             },
+            {
+                full_name: 'abrauchli/whatcable',
+                homepage: null,
+                description: 'Linux USB diagnostics',
+            },
             { full_name: 'someone/whatcable-linux', homepage: null, description: 'linux port' },
         ],
-        { appName: 'WhatCable', bundleId: 'com.bitmoor.whatcable', domain: 'bitmoor.com' },
+        {
+            appName: 'WhatCable',
+            bundleId: 'com.bitmoor.whatcable',
+            domain: 'bitmoor.com',
+            signer: 'Darryl Morley',
+        },
     );
     assert.equal(picked.ambiguous, false);
     assert.equal(picked.githubUrl, 'https://github.com/darrylmorley/whatcable');
     assert.equal(picked.homepage, 'https://whatcable.uk');
     assert.equal(picked.description, 'macOS menu bar app that tells you what each USB-C cable does');
+});
+
+test('tie-break prefers the only candidate with a homepage', () => {
+    const picked = pickGithubRepo(
+        [
+            { full_name: 'a/Foo', homepage: 'https://foo.com', description: 'a' },
+            { full_name: 'b/Foo', homepage: null, description: 'b' },
+        ],
+        { appName: 'Foo', bundleId: 'com.zzz.foo', domain: null, signer: '' },
+    );
+    assert.equal(picked.ambiguous, false);
+    assert.equal(picked.githubUrl, 'https://github.com/a/Foo');
+});
+
+test('equal scores with the same homepage presence stay ambiguous', () => {
+    const neither = pickGithubRepo(
+        [
+            { full_name: 'a/Foo', homepage: null, description: 'a' },
+            { full_name: 'b/Foo', homepage: '', description: 'b' },
+        ],
+        { appName: 'Foo', bundleId: 'com.zzz.foo', domain: null, signer: '' },
+    );
+    assert.equal(neither.ambiguous, true);
+    assert.equal(neither.githubUrl, '');
+
+    const both = pickGithubRepo(
+        [
+            { full_name: 'a/Foo', homepage: 'https://a.com', description: 'a' },
+            { full_name: 'b/Foo', homepage: 'https://b.com', description: 'b' },
+        ],
+        { appName: 'Foo', bundleId: 'com.zzz.foo', domain: null, signer: '' },
+    );
+    assert.equal(both.ambiguous, true);
+    assert.equal(both.githubUrl, '');
 });
 
 test('isParkedPage rejects stubs, parked titles and tiny pages', () => {

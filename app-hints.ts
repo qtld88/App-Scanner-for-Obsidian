@@ -152,7 +152,7 @@ function normalizeHost(value: string | null | undefined): string {
 
 export function scoreGithubRepo(
     repo: { full_name: string; homepage?: string | null; description?: string | null },
-    hints: { appName: string; bundleId: string; domain: string | null },
+    hints: { appName: string; bundleId: string; domain: string | null; signer: string },
 ): number {
     const parts = (repo.full_name || '').split('/');
     const owner = parts[0] || '';
@@ -176,13 +176,20 @@ export function scoreGithubRepo(
         score += 2;
     }
 
+    if (hints.signer && owner && normalizeToken(hints.signer) === normalizeToken(owner)) {
+        score += 2;
+    }
+
     return score;
 }
 
 export function pickGithubRepo(
     results: any[],
-    hints: { appName: string; bundleId: string; domain: string | null },
+    hints: { appName: string; bundleId: string; domain: string | null; signer: string },
 ): { githubUrl: string; homepage: string; description: string; ambiguous: boolean } {
+    const hasHomepage = (repo: any): boolean =>
+        typeof repo.homepage === 'string' && repo.homepage.trim().length > 0;
+
     const scored = (Array.isArray(results) ? results : [])
         .filter(repo => repo && typeof repo.full_name === 'string')
         .map(repo => ({ repo, score: scoreGithubRepo(repo, hints) }))
@@ -192,12 +199,20 @@ export function pickGithubRepo(
         return { githubUrl: '', homepage: '', description: '', ambiguous: true };
     }
 
-    const best = scored[0];
-    const second = scored[1];
-    const closeSecond = second !== undefined && best.score - second.score <= 1;
-    const ambiguous = best.score < 2 || closeSecond;
+    const bestScore = scored[0].score;
+    const top = scored.filter(entry => entry.score === bestScore);
+    let contenders = top;
 
-    if (ambiguous) {
+    if (contenders.length > 1) {
+        const withHomepage = contenders.filter(entry => hasHomepage(entry.repo));
+        if (withHomepage.length === 0 || withHomepage.length === contenders.length) {
+            return { githubUrl: '', homepage: '', description: '', ambiguous: true };
+        }
+        contenders = withHomepage;
+    }
+
+    const best = contenders[0];
+    if (best.score < 2 || contenders.length > 1) {
         return { githubUrl: '', homepage: '', description: '', ambiguous: true };
     }
 
