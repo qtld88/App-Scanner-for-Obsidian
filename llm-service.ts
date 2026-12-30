@@ -9,6 +9,7 @@ import {
     extractLLMText,
     parseAppMetadata,
 } from './llm-providers';
+import { AppHints, emptyHints, parseItunesLookup } from './app-hints';
 
 export type { AppMetadata } from './llm-providers';
 import type { AppMetadata } from './llm-providers';
@@ -88,7 +89,7 @@ export class LLMService {
         return null;
     }
 
-    async queryAppInfo(appName: string): Promise<AppMetadata | null> {
+    async queryAppInfo(appName: string, hints?: AppHints): Promise<AppMetadata | null> {
         const provider = this.provider;
         const apiKey = this.apiKeys[provider] ?? '';
 
@@ -105,8 +106,29 @@ export class LLMService {
                 }
             }
 
-            const website = await this.findWebsite(appName);
-            const prompt = buildPrompt(appName, website);
+            const effective: AppHints = hints ? { ...hints } : emptyHints();
+            if (effective.bundleId && !effective.website) {
+                try {
+                    const lookup = await requestUrl({
+                        url: `https://itunes.apple.com/lookup?bundleId=${encodeURIComponent(effective.bundleId)}&entity=macSoftware`,
+                        method: 'GET',
+                    });
+                    const info = parseItunesLookup(lookup.json);
+                    if (info) {
+                        if (info.trackViewUrl || info.sellerUrl) {
+                            effective.website = info.trackViewUrl || info.sellerUrl;
+                        }
+                        if (info.description) {
+                            effective.storeDescription = info.description;
+                        }
+                    }
+                } catch (error) {
+                    console.error('iTunes lookup failed:', error);
+                }
+            }
+
+            const website = effective.website || await this.findWebsite(appName);
+            const prompt = buildPrompt(appName, website, effective);
             const model = this.models[provider] || DEFAULT_MODELS[provider];
             const req = buildLLMRequest(provider, {
                 model,
@@ -126,7 +148,11 @@ export class LLMService {
             if (text === null) {
                 return null;
             }
-            return parseAppMetadata(text);
+            const metadata = parseAppMetadata(text);
+            if (metadata && effective.ambiguous) {
+                metadata.uncertain = true;
+            }
+            return metadata;
         } catch (error) {
             console.error(`LLM query failed (${provider}):`, error);
             return null;

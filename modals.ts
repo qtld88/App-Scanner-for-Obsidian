@@ -1,4 +1,4 @@
-import { App, Modal, Setting } from 'obsidian';
+import { App, Modal, Notice, Setting } from 'obsidian';
 import { AppMetadata } from './llm-providers';
 
 export class AppMetadataModal extends Modal {
@@ -24,7 +24,7 @@ export class AppMetadataModal extends Modal {
         } else {
             this.metadata = {
                 tags: [],
-                url: 'https://',
+                url: '',
                 foss: false,
                 description: '',
                 uncertain: false
@@ -58,7 +58,9 @@ export class AppMetadataModal extends Modal {
         // URL input
         new Setting(contentEl)
             .setName('Official URL')
+            .setDesc('Optional')
             .addText(text => text
+                .setPlaceholder('https://')
                 .setValue(this.metadata.url)
                 .onChange(value => {
                     this.metadata.url = value;
@@ -107,18 +109,15 @@ export class AppMetadataModal extends Modal {
     }
 
     private validateMetadata(): boolean {
-        if (this.metadata.tags.length === 0) {
-            alert('Please provide at least one tag');
+        let url = this.metadata.url.trim();
+        if (url === 'https://' || url === 'http://') {
+            url = '';
+        }
+        if (url !== '' && !/^https?:\/\//.test(url)) {
+            new Notice('URL must start with http:// or https://');
             return false;
         }
-        if (!this.metadata.url || this.metadata.url === 'https://') {
-            alert('Please provide a valid URL');
-            return false;
-        }
-        if (!this.metadata.description) {
-            alert('Please provide a description');
-            return false;
-        }
+        this.metadata.url = url;
         return true;
     }
 

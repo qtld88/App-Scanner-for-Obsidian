@@ -1,0 +1,231 @@
+export interface AppHints {
+    bundleId: string;
+    displayName: string;
+    version: string;
+    copyright: string;
+    category: string;
+    signer: string;
+    teamId: string;
+    feedUrl: string;
+    website: string | null;
+    githubUrl: string | null;
+    githubDescription: string;
+    ambiguous: boolean;
+    storeDescription: string;
+}
+
+export function emptyHints(): AppHints {
+    return {
+        bundleId: '',
+        displayName: '',
+        version: '',
+        copyright: '',
+        category: '',
+        signer: '',
+        teamId: '',
+        feedUrl: '',
+        website: null,
+        githubUrl: null,
+        githubDescription: '',
+        ambiguous: false,
+        storeDescription: '',
+    };
+}
+
+function asString(value: unknown): string {
+    return typeof value === 'string' ? value.trim() : '';
+}
+
+export function parseInfoPlist(json: any): Partial<AppHints> {
+    const source = json && typeof json === 'object' ? json : {};
+    const category = asString(source.LSApplicationCategoryType).replace(/^public\.app-category\./, '');
+    return {
+        bundleId: asString(source.CFBundleIdentifier),
+        displayName: asString(source.CFBundleDisplayName) || asString(source.CFBundleName),
+        version: asString(source.CFBundleShortVersionString),
+        copyright: asString(source.NSHumanReadableCopyright),
+        category,
+        feedUrl: asString(source.SUFeedURL),
+    };
+}
+
+export function parseCodesign(output: string): { signer: string; teamId: string } {
+    const line = (output || '')
+        .split('\n')
+        .map(entry => entry.trim())
+        .find(entry => entry.startsWith('Authority='));
+    if (!line) {
+        return { signer: '', teamId: '' };
+    }
+
+    let value = line.slice('Authority='.length).trim();
+    const colonIndex = value.indexOf(':');
+    if (colonIndex !== -1) {
+        value = value.slice(colonIndex + 1).trim();
+    }
+    const match = value.match(/^(.*?)\s*\(([A-Z0-9]+)\)\s*$/);
+    if (!match) {
+        return { signer: value, teamId: '' };
+    }
+    return { signer: match[1].trim(), teamId: match[2] };
+}
+
+export function domainCandidatesFromBundleId(bundleId: string): string[] {
+    const labels = (bundleId || '').split('.').map(label => label.trim()).filter(Boolean);
+    if (labels.length < 3) {
+        return [];
+    }
+    const domain = labels.slice(0, -1).reverse().join('.');
+    return [`https://${domain}`, `https://www.${domain}`];
+}
+
+function hostOfUrl(url: string): string {
+    try {
+        return new URL(url).hostname.toLowerCase();
+    } catch {
+        return '';
+    }
+}
+
+export function githubFromFeedUrl(feedUrl: string): { githubUrl: string; website: string } | null {
+    if (!feedUrl) {
+        return null;
+    }
+    let parsed: URL;
+    try {
+        parsed = new URL(feedUrl);
+    } catch {
+        return null;
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return null;
+    }
+
+    const host = parsed.hostname.toLowerCase();
+    if (host.endsWith('.github.io')) {
+        const owner = host.slice(0, -'.github.io'.length);
+        const repo = parsed.pathname.split('/').filter(Boolean)[0] || '';
+        if (!owner || !repo) {
+            return { githubUrl: '', website: `https://${host}/` };
+        }
+        return {
+            githubUrl: `https://github.com/${owner}/${repo}`,
+            website: `https://${host}/${repo}/`,
+        };
+    }
+
+    return { githubUrl: '', website: `https://${host}` };
+}
+
+function normalizeToken(value: string): string {
+    return (value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function bundleOrgSegment(bundleId: string): string {
+    const labels = (bundleId || '').split('.').filter(Boolean);
+    if (labels.length < 3) {
+        return '';
+    }
+    return labels[labels.length - 2];
+}
+
+function normalizeHost(value: string | null | undefined): string {
+    if (!value) {
+        return '';
+    }
+    let host = hostOfUrl(value);
+    if (!host && !/^[a-z]+:\/\//i.test(value)) {
+        host = hostOfUrl(`https://${value}`);
+    }
+    return host.replace(/^www\./, '');
+}
+
+export function scoreGithubRepo(
+    repo: { full_name: string; homepage?: string | null; description?: string | null },
+    hints: { appName: string; bundleId: string; domain: string | null },
+): number {
+    const parts = (repo.full_name || '').split('/');
+    const owner = parts[0] || '';
+    const name = parts[1] || '';
+    let score = 0;
+
+    const org = bundleOrgSegment(hints.bundleId);
+    if (org && owner && normalizeToken(org) === normalizeToken(owner)) {
+        score += 2;
+    }
+
+    if (repo.homepage && hints.domain) {
+        const homepageHost = normalizeHost(repo.homepage);
+        const hintDomain = normalizeHost(hints.domain);
+        if (homepageHost && hintDomain && homepageHost === hintDomain) {
+            score += 2;
+        }
+    }
+
+    if (name && hints.appName && name.trim().toLowerCase() === hints.appName.trim().toLowerCase()) {
+        score += 1;
+    }
+
+    return score;
+}
+
+export function pickGithubRepo(
+    results: any[],
+    hints: { appName: string; bundleId: string; domain: string | null },
+): { githubUrl: string; homepage: string; description: string; ambiguous: boolean } {
+    const scored = (Array.isArray(results) ? results : [])
+        .filter(repo => repo && typeof repo.full_name === 'string')
+        .map(repo => ({ repo, score: scoreGithubRepo(repo, hints) }))
+        .sort((a, b) => b.score - a.score);
+
+    if (scored.length === 0) {
+        return { githubUrl: '', homepage: '', description: '', ambiguous: true };
+    }
+
+    const best = scored[0];
+    const second = scored[1];
+    const closeSecond = second !== undefined && best.score - second.score <= 1;
+    const ambiguous = best.score < 2 || closeSecond;
+
+    if (ambiguous) {
+        return { githubUrl: '', homepage: '', description: '', ambiguous: true };
+    }
+
+    return {
+        githubUrl: `https://github.com/${best.repo.full_name}`,
+        homepage: typeof best.repo.homepage === 'string' ? best.repo.homepage : '',
+        description: typeof best.repo.description === 'string' ? best.repo.description : '',
+        ambiguous: false,
+    };
+}
+
+export function buildHintsContext(hints: AppHints): string {
+    const lines: string[] = [];
+    if (hints.bundleId) lines.push(`Bundle ID: ${hints.bundleId}`);
+    if (hints.version) lines.push(`Version: ${hints.version}`);
+    if (hints.copyright) lines.push(`Copyright: ${hints.copyright}`);
+    if (hints.category) lines.push(`Category: ${hints.category}`);
+    if (hints.signer) {
+        lines.push(`Signed by: ${hints.signer}${hints.teamId ? ` (${hints.teamId})` : ''}`);
+    }
+    if (hints.feedUrl) lines.push(`Update feed: ${hints.feedUrl}`);
+    if (hints.githubUrl) {
+        const desc = hints.githubDescription ? ` — ${hints.githubDescription}` : '';
+        lines.push(`GitHub: ${hints.githubUrl}${desc}`);
+    }
+    if (hints.website) lines.push(`Website: ${hints.website}`);
+    if (hints.storeDescription) lines.push(`App Store description: ${hints.storeDescription}`);
+    return lines.join('\n');
+}
+
+export function parseItunesLookup(json: any): { trackViewUrl: string; sellerUrl: string; description: string } | null {
+    const first = json && Array.isArray(json.results) ? json.results[0] : null;
+    if (!first || typeof first !== 'object') {
+        return null;
+    }
+    return {
+        trackViewUrl: asString(first.trackViewUrl),
+        sellerUrl: asString(first.sellerUrl),
+        description: asString(first.description),
+    };
+}

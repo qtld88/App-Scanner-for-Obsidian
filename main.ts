@@ -12,6 +12,9 @@ import {
 } from './llm-providers';
 import { AppScanner, Application } from './app-scanner';
 import { AppMetadataModal, RetryModal } from './modals';
+import { AppHints, emptyHints } from './app-hints';
+import { collectAppHints } from './app-enricher';
+import { buildNoteContent } from './note-content';
 
 export default class AppInventoryPlugin extends Plugin {
     settings: AppInventorySettings;
@@ -155,9 +158,15 @@ export default class AppInventoryPlugin extends Plugin {
         return new Promise(async (resolve) => {
             try {
                 let metadata: AppMetadata | null = null;
+                let hints: AppHints = emptyHints();
+                try {
+                    hints = await collectAppHints(app);
+                } catch (error) {
+                    console.error('Failed to collect app hints:', error);
+                }
 
                 if (this.settings.useLLM) {
-                    metadata = await this.llmService.queryAppInfo(app.name);
+                    metadata = await this.llmService.queryAppInfo(app.name, hints);
                     
                     if (metadata && !this.settings.reviewBeforeSaving && !needsReview(metadata)) {
                         return resolve(await this.createAppNote(app, metadata));
@@ -172,6 +181,14 @@ export default class AppInventoryPlugin extends Plugin {
                         }
                         // If 'manual', continue with null metadata
                     }
+                } else if (hints.website) {
+                    metadata = {
+                        tags: [],
+                        url: hints.website,
+                        foss: false,
+                        description: '',
+                        uncertain: false,
+                    };
                 }
 
                 new AppMetadataModal(
@@ -227,18 +244,7 @@ export default class AppInventoryPlugin extends Plugin {
             this.settings.iconsFolder
         );
 
-        // Create note content
-        const tags = metadata.tags.map(tag => `  - ${tag}`).join('\n');
-        const content = `---
-tags:
-${tags}
-type: application
-link: "[🔗](${metadata.url})"
-FOSS: ${metadata.foss}
-icon: "[[${iconFile || `${cleanName}_icon.png`}]]"
----
-${metadata.description}
-`;
+        const content = buildNoteContent(metadata, iconFile || '', cleanName);
 
         await this.app.vault.create(notePath, content);
         return true;

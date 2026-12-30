@@ -12,6 +12,7 @@ import {
     needsReview,
     parseAppMetadata,
 } from '../llm-providers.ts';
+import { emptyHints } from '../app-hints.ts';
 
 const prompt = 'PROMPT';
 
@@ -301,4 +302,19 @@ test('needsReview is false only for complete confident metadata', () => {
     assert.equal(needsReview({ ...confident, url: 'ftp://x' }), true);
     assert.equal(needsReview({ ...confident, tags: [] }), true);
     assert.equal(needsReview(null), true);
+});
+
+test('buildPrompt includes non-empty app hints', () => {
+    const hints = {
+        ...emptyHints(),
+        bundleId: 'be.x.app',
+        version: '1.0',
+        website: 'https://x.be',
+    };
+    const prompt = buildPrompt('Xapp', null, hints);
+    assert.ok(prompt.includes('Bundle ID: be.x.app'));
+    assert.ok(prompt.includes('Version: 1.0'));
+    assert.ok(prompt.includes('Website: https://x.be'));
+    assert.ok(prompt.includes('Reply ONLY with JSON:'));
+    assert.ok(prompt.includes('"uncertain":false'));
 });

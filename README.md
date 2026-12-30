@@ -13,6 +13,7 @@ Plugin id: `app-inventory`
   - FOSS/Open Source status
   - Brief descriptions
 - 💾 **Auto-save by default**: Notes are created automatically when the LLM is confident; the review modal opens only when the LLM is uncertain or a field is missing
+- 🔎 **Bundle inspection and online lookups**: Reads each app's `Info.plist` (bundle id, version, category, update feed), its `codesign` signer, and enriches the prompt with App Store (iTunes lookup), GitHub search and website hints; ambiguous GitHub matches force the review modal
 - 🎨 **Icon Extraction**: Automatically extracts and stores application icons
 - 📅 **Scheduled Sync**: Optional automatic synchronization at configurable intervals
 - 🚫 **Blacklist Support**: Filter out unwanted applications (e.g., uninstallers)
@@ -95,6 +96,7 @@ Navigate to **Settings → Community Plugins → Application Inventory** to conf
    - AI generates metadata (if enabled)
    - If the LLM is confident and the metadata is complete, the note is saved automatically
    - Otherwise the review modal appears, pre-filled with the suggestions: review/edit, then Save or Skip
+   - The official URL is optional in the review modal: leave it empty (the default `https://` placeholder is cleared) and the note is created without a link line
 3. Application note is created with:
    - YAML frontmatter (tags, type, FOSS status)
    - Link to official website
@@ -164,6 +166,9 @@ node --test 'tests/**/*.test.ts'
 ├── main.ts              # Main plugin entry point and settings tab
 ├── llm-providers.ts     # Pure provider request/response helpers
 ├── llm-service.ts       # LLM network calls via Obsidian requestUrl
+├── app-hints.ts         # Pure bundle/GitHub/iTunes hint helpers
+├── app-enricher.ts      # plutil, codesign, feed and GitHub lookups
+├── note-content.ts      # Pure note frontmatter builder
 ├── app-scanner.ts       # Application scanning logic
 ├── modals.ts            # UI modals for user input
 ├── manifest.json        # Plugin metadata
