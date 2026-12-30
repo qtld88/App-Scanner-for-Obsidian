@@ -8,6 +8,7 @@ import {
     parseCodesign,
     parseInfoPlist,
     parseItunesLookup,
+    isParkedPage,
     pickGithubRepo,
     scoreGithubRepo,
 } from '../app-hints.ts';
@@ -98,14 +99,14 @@ test('scoreGithubRepo matches bundle org, homepage domain and repo name', () => 
             { full_name: 'tangency-labs/solidcraft', homepage: 'https://solidcraft.io' },
             { appName: 'SolidCraft', bundleId: 'io.tangencylabs.solidcraft', domain: 'tangencylabs.io' },
         ),
-        3,
+        4,
     );
     assert.equal(
         scoreGithubRepo(
             { full_name: 'cobaltfilms/AlphaReplica', homepage: 'https://cobaltfilms.be' },
             { appName: 'AlphaReplica', bundleId: 'be.cobaltfilms.alphareplica', domain: 'cobaltfilms.be' },
         ),
-        5,
+        6,
     );
     assert.equal(
         scoreGithubRepo(
@@ -166,9 +167,9 @@ test('pickGithubRepo flags ambiguous matches', () => {
     const tie = pickGithubRepo(
         [
             { full_name: 'acme/Foo', homepage: null, description: 'a' },
-            { full_name: 'acme/FooTools', homepage: null, description: 'b' },
+            { full_name: 'other/Foo', homepage: null, description: 'b' },
         ],
-        { appName: 'Foo', bundleId: 'com.acme.foo', domain: null },
+        { appName: 'Foo', bundleId: 'com.zzz.foo', domain: null },
     );
     assert.equal(tie.ambiguous, true);
     assert.equal(tie.githubUrl, '');
@@ -216,4 +217,57 @@ test('parseItunesLookup returns first result fields or null', () => {
     assert.equal(parseItunesLookup({ results: [] }), null);
     assert.equal(parseItunesLookup({}), null);
     assert.equal(parseItunesLookup(null), null);
+});
+
+test('scoreGithubRepo gives +2 for exact repo name match', () => {
+    assert.equal(
+        scoreGithubRepo(
+            { full_name: 'darrylmorley/whatcable', homepage: 'https://whatcable.uk' },
+            { appName: 'WhatCable', bundleId: 'com.bitmoor.whatcable', domain: null },
+        ),
+        2,
+    );
+    assert.equal(
+        scoreGithubRepo(
+            { full_name: 'someone/whatcable-linux', homepage: null },
+            { appName: 'WhatCable', bundleId: 'com.bitmoor.whatcable', domain: null },
+        ),
+        0,
+    );
+});
+
+test('pickGithubRepo picks WhatCable by exact name only and skips unrelated repo', () => {
+    const picked = pickGithubRepo(
+        [
+            {
+                full_name: 'darrylmorley/whatcable',
+                homepage: 'https://whatcable.uk',
+                description: 'macOS menu bar app that tells you what each USB-C cable does',
+            },
+            { full_name: 'someone/whatcable-linux', homepage: null, description: 'linux port' },
+        ],
+        { appName: 'WhatCable', bundleId: 'com.bitmoor.whatcable', domain: 'bitmoor.com' },
+    );
+    assert.equal(picked.ambiguous, false);
+    assert.equal(picked.githubUrl, 'https://github.com/darrylmorley/whatcable');
+    assert.equal(picked.homepage, 'https://whatcable.uk');
+    assert.equal(picked.description, 'macOS menu bar app that tells you what each USB-C cable does');
+});
+
+test('isParkedPage rejects stubs, parked titles and tiny pages', () => {
+    assert.equal(isParkedPage('<html><body>redirect</body></html>'), true);
+    assert.equal(isParkedPage('<html><title>  </title><body>' + 'x'.repeat(700) + '</body></html>'), true);
+    assert.equal(
+        isParkedPage('<html><title>bitmoor.com is for sale</title><body>' + 'x'.repeat(700) + '</body></html>'),
+        true,
+    );
+    assert.equal(
+        isParkedPage('<html><title>Sedo Domain Parking</title><body>' + 'x'.repeat(700) + '</body></html>'),
+        true,
+    );
+    assert.equal(isParkedPage('<html><title>Lander</title><body>' + 'x'.repeat(700) + '</body></html>'), true);
+    assert.equal(isParkedPage('<html><title>Real</title><body>x</body></html>'), true);
+
+    const normal = '<html><head><title>Cobalt Films — Laboratoire couleur</title></head><body>' + 'content '.repeat(120) + '</body></html>';
+    assert.equal(isParkedPage(normal), false);
 });

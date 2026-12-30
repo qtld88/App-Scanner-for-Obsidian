@@ -173,7 +173,7 @@ export function scoreGithubRepo(
     }
 
     if (name && hints.appName && name.trim().toLowerCase() === hints.appName.trim().toLowerCase()) {
-        score += 1;
+        score += 2;
     }
 
     return score;
@@ -207,6 +207,19 @@ export function pickGithubRepo(
         description: typeof best.repo.description === 'string' ? best.repo.description : '',
         ambiguous: false,
     };
+}
+
+export function isParkedPage(html: string): boolean {
+    const source = typeof html === 'string' ? html : '';
+    if (source.length < 600) {
+        return true;
+    }
+    const titleMatch = source.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const title = titleMatch ? titleMatch[1].replace(/\s+/g, ' ').trim() : '';
+    if (!title) {
+        return true;
+    }
+    return /for sale|parked|domain parking|buy this domain|sedo|afternic|hugedomains|dan\.com|lander/i.test(title);
 }
 
 export function buildHintsContext(hints: AppHints): string {

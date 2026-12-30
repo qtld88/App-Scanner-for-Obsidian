@@ -6,6 +6,7 @@ import {
     domainCandidatesFromBundleId,
     emptyHints,
     githubFromFeedUrl,
+    isParkedPage,
     parseCodesign,
     parseInfoPlist,
     pickGithubRepo,
@@ -25,9 +26,9 @@ function hostOf(url: string): string {
     }
 }
 
-async function headOk(url: string): Promise<boolean> {
-    const request = requestUrl({ url, method: 'HEAD', throw: false })
-        .then(response => response.status >= 200 && response.status < 300)
+async function probeWebsite(url: string): Promise<boolean> {
+    const request = requestUrl({ url, method: 'GET', throw: false })
+        .then(response => response.status === 200 && !isParkedPage(response.text))
         .catch(() => false);
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<boolean>(resolve => {
@@ -122,7 +123,7 @@ export async function collectAppHints(app: { name: string; path: string }): Prom
 
     if (!website) {
         for (const candidate of domainCandidatesFromBundleId(hints.bundleId)) {
-            if (await headOk(candidate)) {
+            if (await probeWebsite(candidate)) {
                 website = candidate;
                 break;
             }
@@ -145,10 +146,14 @@ export async function collectAppHints(app: { name: string; path: string }): Prom
         if (!picked.ambiguous && picked.githubUrl) {
             hints.githubUrl = picked.githubUrl;
             hints.githubDescription = picked.description;
-            if (!website && picked.homepage) {
-                website = /^https?:\/\//i.test(picked.homepage)
-                    ? picked.homepage
-                    : `https://${picked.homepage}`;
+            if (!website) {
+                if (picked.homepage) {
+                    website = /^https?:\/\//i.test(picked.homepage)
+                        ? picked.homepage
+                        : `https://${picked.homepage}`;
+                } else {
+                    website = picked.githubUrl;
+                }
             }
         } else if (picked.ambiguous && !hints.githubUrl) {
             hints.ambiguous = true;

@@ -107,6 +107,9 @@ export class LLMService {
             }
 
             const effective: AppHints = hints ? { ...hints } : emptyHints();
+            if (!effective.website && effective.githubUrl) {
+                effective.website = effective.githubUrl;
+            }
             if (effective.bundleId && !effective.website) {
                 try {
                     const lookup = await requestUrl({
