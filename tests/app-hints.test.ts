@@ -97,21 +97,21 @@ test('scoreGithubRepo matches bundle org, homepage domain and repo name', () => 
     assert.equal(
         scoreGithubRepo(
             { full_name: 'tangency-labs/solidcraft', homepage: 'https://solidcraft.io' },
-            { appName: 'SolidCraft', bundleId: 'io.tangencylabs.solidcraft', domain: 'tangencylabs.io', signer: '' },
+            { appName: 'SolidCraft', bundleId: 'io.tangencylabs.solidcraft', domain: 'tangencylabs.io', signer: '', copyright: '' },
         ),
         4,
     );
     assert.equal(
         scoreGithubRepo(
             { full_name: 'cobaltfilms/AlphaReplica', homepage: 'https://cobaltfilms.be' },
-            { appName: 'AlphaReplica', bundleId: 'be.cobaltfilms.alphareplica', domain: 'cobaltfilms.be', signer: '' },
+            { appName: 'AlphaReplica', bundleId: 'be.cobaltfilms.alphareplica', domain: 'cobaltfilms.be', signer: '', copyright: '' },
         ),
         6,
     );
     assert.equal(
         scoreGithubRepo(
             { full_name: 'unrelated/thing', homepage: null },
-            { appName: 'SolidCraft', bundleId: 'io.tangencylabs.solidcraft', domain: null, signer: '' },
+            { appName: 'SolidCraft', bundleId: 'io.tangencylabs.solidcraft', domain: null, signer: '', copyright: '' },
         ),
         0,
     );
@@ -126,7 +126,7 @@ test('pickGithubRepo picks AlphaReplica by org and name', () => {
         appName: 'AlphaReplica',
         bundleId: 'be.cobaltfilms.alphareplica',
         domain: 'cobaltfilms.be',
-        signer: '',
+        signer: '', copyright: '',
     });
     assert.equal(picked.ambiguous, false);
     assert.equal(picked.githubUrl, 'https://github.com/cobaltfilms/AlphaReplica');
@@ -137,7 +137,7 @@ test('pickGithubRepo picks AlphaReplica by org and name', () => {
 test('pickGithubRepo picks SolidCraft by normalized org and name', () => {
     const picked = pickGithubRepo(
         [{ full_name: 'tangency-labs/solidcraft', homepage: 'https://solidcraft.io', description: 'CAD app' }],
-        { appName: 'SolidCraft', bundleId: 'io.tangencylabs.solidcraft', domain: 'tangencylabs.io', signer: '' },
+        { appName: 'SolidCraft', bundleId: 'io.tangencylabs.solidcraft', domain: 'tangencylabs.io', signer: '', copyright: '' },
     );
     assert.equal(picked.ambiguous, false);
     assert.equal(picked.githubUrl, 'https://github.com/tangency-labs/solidcraft');
@@ -150,7 +150,7 @@ test('pickGithubRepo prefers the real owner for Thaw', () => {
             { full_name: 'stonerl/Thaw', homepage: 'https://stonerl.github.io/Thaw/', description: 'Menu bar manager' },
             { full_name: 'thaw-app/Thaw', homepage: null, description: 'Fork' },
         ],
-        { appName: 'Thaw', bundleId: 'com.stonerl.Thaw', domain: 'stonerl.github.io', signer: '' },
+        { appName: 'Thaw', bundleId: 'com.stonerl.Thaw', domain: 'stonerl.github.io', signer: '', copyright: '' },
     );
     assert.equal(picked.ambiguous, false);
     assert.equal(picked.githubUrl, 'https://github.com/stonerl/Thaw');
@@ -160,7 +160,7 @@ test('pickGithubRepo prefers the real owner for Thaw', () => {
 test('pickGithubRepo flags ambiguous matches', () => {
     const noMatch = pickGithubRepo(
         [{ full_name: 'other/thing', homepage: null, description: '' }],
-        { appName: 'Foo', bundleId: 'com.acme.foo', domain: null, signer: '' },
+        { appName: 'Foo', bundleId: 'com.acme.foo', domain: null, signer: '', copyright: '' },
     );
     assert.equal(noMatch.ambiguous, true);
     assert.equal(noMatch.githubUrl, '');
@@ -170,12 +170,12 @@ test('pickGithubRepo flags ambiguous matches', () => {
             { full_name: 'acme/Foo', homepage: null, description: 'a' },
             { full_name: 'other/Foo', homepage: null, description: 'b' },
         ],
-        { appName: 'Foo', bundleId: 'com.zzz.foo', domain: null, signer: '' },
+        { appName: 'Foo', bundleId: 'com.zzz.foo', domain: null, signer: '', copyright: '' },
     );
     assert.equal(tie.ambiguous, true);
     assert.equal(tie.githubUrl, '');
 
-    const empty = pickGithubRepo([], { appName: 'Foo', bundleId: '', domain: null, signer: '' });
+    const empty = pickGithubRepo([], { appName: 'Foo', bundleId: '', domain: null, signer: '', copyright: '' });
     assert.equal(empty.ambiguous, true);
 });
 
@@ -224,14 +224,14 @@ test('scoreGithubRepo gives +2 for exact repo name match', () => {
     assert.equal(
         scoreGithubRepo(
             { full_name: 'darrylmorley/whatcable', homepage: 'https://whatcable.uk' },
-            { appName: 'WhatCable', bundleId: 'com.bitmoor.whatcable', domain: null, signer: '' },
+            { appName: 'WhatCable', bundleId: 'com.bitmoor.whatcable', domain: null, signer: '', copyright: '' },
         ),
         2,
     );
     assert.equal(
         scoreGithubRepo(
             { full_name: 'someone/whatcable-linux', homepage: null },
-            { appName: 'WhatCable', bundleId: 'com.bitmoor.whatcable', domain: null, signer: '' },
+            { appName: 'WhatCable', bundleId: 'com.bitmoor.whatcable', domain: null, signer: '', copyright: '' },
         ),
         0,
     );
@@ -261,7 +261,7 @@ test('pickGithubRepo picks WhatCable using the codesign signer among exact-name 
             appName: 'WhatCable',
             bundleId: 'com.bitmoor.whatcable',
             domain: 'bitmoor.com',
-            signer: 'Darryl Morley',
+            signer: 'Darryl Morley', copyright: '',
         },
     );
     assert.equal(picked.ambiguous, false);
@@ -276,7 +276,7 @@ test('tie-break prefers the only candidate with a homepage', () => {
             { full_name: 'a/Foo', homepage: 'https://foo.com', description: 'a' },
             { full_name: 'b/Foo', homepage: null, description: 'b' },
         ],
-        { appName: 'Foo', bundleId: 'com.zzz.foo', domain: null, signer: '' },
+        { appName: 'Foo', bundleId: 'com.zzz.foo', domain: null, signer: '', copyright: '' },
     );
     assert.equal(picked.ambiguous, false);
     assert.equal(picked.githubUrl, 'https://github.com/a/Foo');
@@ -288,7 +288,7 @@ test('equal scores with the same homepage presence stay ambiguous', () => {
             { full_name: 'a/Foo', homepage: null, description: 'a' },
             { full_name: 'b/Foo', homepage: '', description: 'b' },
         ],
-        { appName: 'Foo', bundleId: 'com.zzz.foo', domain: null, signer: '' },
+        { appName: 'Foo', bundleId: 'com.zzz.foo', domain: null, signer: '', copyright: '' },
     );
     assert.equal(neither.ambiguous, true);
     assert.equal(neither.githubUrl, '');
@@ -298,7 +298,7 @@ test('equal scores with the same homepage presence stay ambiguous', () => {
             { full_name: 'a/Foo', homepage: 'https://a.com', description: 'a' },
             { full_name: 'b/Foo', homepage: 'https://b.com', description: 'b' },
         ],
-        { appName: 'Foo', bundleId: 'com.zzz.foo', domain: null, signer: '' },
+        { appName: 'Foo', bundleId: 'com.zzz.foo', domain: null, signer: '', copyright: '' },
     );
     assert.equal(both.ambiguous, true);
     assert.equal(both.githubUrl, '');
@@ -320,4 +320,58 @@ test('isParkedPage rejects stubs, parked titles and tiny pages', () => {
 
     const normal = '<html><head><title>Cobalt Films — Laboratoire couleur</title></head><body>' + 'content '.repeat(120) + '</body></html>';
     assert.equal(isParkedPage(normal), false);
+});
+
+test('repo name matching ignores case and non-alphanumerics', () => {
+    assert.equal(
+        scoreGithubRepo(
+            { full_name: 'ilyamiskov/caps-pulse', homepage: null },
+            { appName: 'Caps Pulse', bundleId: 'local.caps-pulse', domain: null, signer: '', copyright: '' },
+        ),
+        2,
+    );
+});
+
+test('copyright-derived owner match scores +2 and picks ilyamiskov/caps-pulse', () => {
+    assert.equal(
+        scoreGithubRepo(
+            { full_name: 'ilyamiskov/caps-pulse', homepage: null },
+            {
+                appName: 'Caps Pulse',
+                bundleId: 'local.caps-pulse',
+                domain: null,
+                signer: '',
+                copyright: '© 2026 Ilya Miskov. All rights reserved.',
+            },
+        ),
+        4,
+    );
+    const picked = pickGithubRepo(
+        [
+            { full_name: 'ilyamiskov/caps-pulse', homepage: null, description: '' },
+            { full_name: 'zubivan/caps-pulse', homepage: null, description: '' },
+        ],
+        {
+            appName: 'Caps Pulse',
+            bundleId: 'local.caps-pulse',
+            domain: null,
+            signer: '',
+            copyright: '© 2026 Ilya Miskov. All rights reserved.',
+        },
+    );
+    assert.equal(picked.ambiguous, false);
+    assert.equal(picked.githubUrl, 'https://github.com/ilyamiskov/caps-pulse');
+
+    const slash = pickGithubRepo(
+        [{ full_name: 'toniforster/filmthing', homepage: null, description: '' }],
+        {
+            appName: 'Film Thing',
+            bundleId: 'de.other.filmthing',
+            domain: null,
+            signer: '',
+            copyright: 'Copyright © 2026 Toni Förster / All rights reserved',
+        },
+    );
+    assert.equal(slash.ambiguous, false);
+    assert.equal(slash.githubUrl, 'https://github.com/toniforster/filmthing');
 });

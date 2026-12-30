@@ -5,6 +5,7 @@ import {
     DEFAULT_MODELS,
     Provider,
     buildLLMRequest,
+    applyVerifiedUrl,
     buildPrompt,
     extractLLMText,
     parseAppMetadata,
@@ -153,15 +154,7 @@ export class LLMService {
             }
             const metadata = parseAppMetadata(text);
             if (metadata) {
-                const verifiedWebsite = (effective.website || '').trim();
-                if (verifiedWebsite) {
-                    metadata.url = verifiedWebsite;
-                } else {
-                    metadata.uncertain = true;
-                }
-                if (effective.ambiguous) {
-                    metadata.uncertain = true;
-                }
+                return applyVerifiedUrl(metadata, effective);
             }
             return metadata;
         } catch (error) {

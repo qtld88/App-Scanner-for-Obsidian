@@ -150,9 +150,24 @@ function normalizeHost(value: string | null | undefined): string {
     return host.replace(/^www\./, '');
 }
 
+function lettersOnly(value: string): string {
+    return (value || '').toLowerCase().replace(/[^a-z]/g, '');
+}
+
+function copyrightOwners(copyright: string): string[] {
+    return (copyright || '')
+        .split('/')
+        .map(chunk => chunk
+            .replace(/copyright/gi, '')
+            .replace(/all rights reserved/gi, '')
+            .toLowerCase()
+            .replace(/[^a-z]/g, ''))
+        .filter(chunk => chunk.length > 0);
+}
+
 export function scoreGithubRepo(
     repo: { full_name: string; homepage?: string | null; description?: string | null },
-    hints: { appName: string; bundleId: string; domain: string | null; signer: string },
+    hints: { appName: string; bundleId: string; domain: string | null; signer: string; copyright: string },
 ): number {
     const parts = (repo.full_name || '').split('/');
     const owner = parts[0] || '';
@@ -172,11 +187,15 @@ export function scoreGithubRepo(
         }
     }
 
-    if (name && hints.appName && name.trim().toLowerCase() === hints.appName.trim().toLowerCase()) {
+    if (name && hints.appName && normalizeToken(name) === normalizeToken(hints.appName)) {
         score += 2;
     }
 
     if (hints.signer && owner && normalizeToken(hints.signer) === normalizeToken(owner)) {
+        score += 2;
+    }
+
+    if (owner && copyrightOwners(hints.copyright).indexOf(lettersOnly(owner)) !== -1) {
         score += 2;
     }
 
@@ -185,7 +204,7 @@ export function scoreGithubRepo(
 
 export function pickGithubRepo(
     results: any[],
-    hints: { appName: string; bundleId: string; domain: string | null; signer: string },
+    hints: { appName: string; bundleId: string; domain: string | null; signer: string; copyright: string },
 ): { githubUrl: string; homepage: string; description: string; ambiguous: boolean } {
     const hasHomepage = (repo: any): boolean =>
         typeof repo.homepage === 'string' && repo.homepage.trim().length > 0;

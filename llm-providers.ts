@@ -1,3 +1,5 @@
+import type { AppHints } from './app-hints';
+
 export type Provider = 'ollama' | 'opencode' | 'opencode-go' | 'gemini' | 'claude' | 'openai';
 
 export const PROVIDERS: Provider[] = ['ollama', 'opencode', 'opencode-go', 'gemini', 'claude', 'openai'];
@@ -46,14 +48,14 @@ export function buildPrompt(appName: string, website: string | null, hintsContex
     return `${contextBlock}
 
 Determine for this application:
-1. Official website URL (use found URL or guess from name)
+1. Official website URL (leave the URL empty if you are not sure — never guess)
 2. Is it FOSS/Open Source? (true/false)
 3. Category tags (3-5 tags: productivity, design, development, etc.)
 4. Brief description (one sentence explaining what the app does)
 5. Unsure about anything above (unknown app, guessed website, unsure category)? (true/false)
 
 Reply ONLY with JSON:
-{"url":"https://example.com","foss":false,"tags":"tag1,tag2,tag3","description":"Brief description here","uncertain":false}`;
+{"url":"","foss":false,"tags":"tag1,tag2,tag3","description":"Brief description here","uncertain":false}`;
 }
 
 function chatBody(model: string, prompt: string): Record<string, unknown> {
@@ -282,6 +284,23 @@ export function needsReview(metadata: AppMetadata | null): boolean {
     return !metadata || metadata.uncertain || !isMetadataComplete(metadata);
 }
 
+
+export function applyVerifiedUrl(metadata: AppMetadata, hints: AppHints): AppMetadata {
+    const result: AppMetadata = { ...metadata, tags: [...metadata.tags] };
+    const website = (hints.website || '').trim();
+    if (website) {
+        result.url = website;
+        return result;
+    }
+    const github = (hints.githubUrl || '').trim();
+    if (github) {
+        result.url = github;
+        return result;
+    }
+    result.url = '';
+    result.uncertain = true;
+    return result;
+}
 
 export interface AppInventorySettings {
     appsFolder: string;

@@ -143,6 +143,7 @@ export async function collectAppHints(app: { name: string; path: string }): Prom
             bundleId: hints.bundleId,
             domain: domain || null,
             signer: hints.signer,
+            copyright: hints.copyright,
         });
         if (!picked.ambiguous && picked.githubUrl) {
             hints.githubUrl = picked.githubUrl;

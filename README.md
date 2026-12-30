@@ -13,6 +13,7 @@ Plugin id: `app-inventory`
   - FOSS/Open Source status
   - Brief descriptions
 - 💾 **Auto-save by default**: Notes are created automatically when the LLM is confident; the review modal opens only when the LLM is uncertain or a field is missing
+- 🔗 **No invented URLs**: the plugin never keeps an unverified LLM-guessed URL — it uses the verified site (Info.plist/feed/domain/iTunes) if known, else the GitHub repo link, else leaves the URL empty and asks for review
 - 🔎 **Bundle inspection and online lookups**: Reads each app's `Info.plist` (bundle id, version, category, update feed), its `codesign` signer, and enriches the prompt with App Store (iTunes lookup), GitHub search scored against bundle id, homepage and codesign signer (parked/tiny domain pages are rejected); ambiguous GitHub matches force the review modal
 - 🎨 **Icon Extraction**: Automatically extracts and stores application icons
 - 📅 **Scheduled Sync**: Optional automatic synchronization at configurable intervals

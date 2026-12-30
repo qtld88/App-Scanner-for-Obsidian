@@ -4,6 +4,7 @@ import {
     DEFAULT_MODELS,
     OPENCODE_SESSION_ID,
     PROVIDERS,
+    applyVerifiedUrl,
     buildLLMRequest,
     buildPrompt,
     coerceBool,
@@ -31,6 +32,8 @@ test('buildPrompt includes name, website and JSON instructions', () => {
     assert.ok(withSite.includes('Application name: Bear'));
     assert.ok(withSite.includes('Website: https://bear.com'));
     assert.ok(withSite.includes('Reply ONLY with JSON:'));
+    assert.ok(withSite.includes('never guess'));
+    assert.ok(withSite.includes('{"url":"","foss":false'));
     assert.ok(withSite.includes('"uncertain":false'));
     assert.ok(withSite.toLowerCase().includes('unsure'));
 
@@ -317,4 +320,45 @@ test('buildPrompt includes non-empty app hints', () => {
     assert.ok(prompt.includes('Website: https://x.be'));
     assert.ok(prompt.includes('Reply ONLY with JSON:'));
     assert.ok(prompt.includes('"uncertain":false'));
+});
+
+test('applyVerifiedUrl enforces website, github fallback, and empty policy', () => {
+    const baseMeta = {
+        tags: ['dev'],
+        url: 'https://invented.app',
+        foss: false,
+        description: 'd',
+        uncertain: false,
+    };
+    const baseHints = {
+        ...emptyHints(),
+    };
+
+    const filmcan = applyVerifiedUrl(baseMeta, {
+        ...baseHints,
+        website: 'https://www.filmcan.eu',
+        ambiguous: true,
+    });
+    assert.equal(filmcan.url, 'https://www.filmcan.eu');
+    assert.equal(filmcan.uncertain, false);
+
+    const caps = applyVerifiedUrl(baseMeta, {
+        ...baseHints,
+        githubUrl: 'https://github.com/ilyamiskov/caps-pulse',
+    });
+    assert.equal(caps.url, 'https://github.com/ilyamiskov/caps-pulse');
+    assert.equal(caps.uncertain, false);
+
+    const nothing = applyVerifiedUrl(baseMeta, { ...baseHints, ambiguous: true });
+    assert.equal(nothing.url, '');
+    assert.equal(nothing.uncertain, true);
+
+    const llmUnsure = applyVerifiedUrl(
+        { ...baseMeta, uncertain: true },
+        { ...baseHints, website: 'https://a.com' },
+    );
+    assert.equal(llmUnsure.url, 'https://a.com');
+    assert.equal(llmUnsure.uncertain, true);
+
+    assert.equal(baseMeta.url, 'https://invented.app');
 });
