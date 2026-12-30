@@ -24,6 +24,7 @@ export class BatchReviewModal extends Modal {
     private confirmButton: HTMLButtonElement;
     private validInputs: HTMLInputElement[] = [];
     private skipInputs: HTMLInputElement[] = [];
+    private cardEls: HTMLElement[] = [];
 
     constructor(
         app: App,
@@ -58,6 +59,11 @@ export class BatchReviewModal extends Modal {
         this.items.forEach((item, index) => this.renderCard(contentEl, item, index));
 
         const footer = contentEl.createDiv({ cls: 'modal-button-container' });
+        footer.style.position = 'sticky';
+        footer.style.bottom = '0';
+        footer.style.background = 'var(--background-primary)';
+        footer.style.paddingTop = '8px';
+        footer.style.zIndex = '1';
         this.confirmButton = footer.createEl('button', { text: 'Confirm', cls: 'mod-cta' });
         this.confirmButton.addEventListener('click', () => this.handleConfirm());
 
@@ -66,6 +72,7 @@ export class BatchReviewModal extends Modal {
 
     private renderCard(parent: HTMLElement, item: BatchReviewItem, index: number): void {
         const card = parent.createDiv({ cls: 'app-inventory-review-card' });
+        this.cardEls[index] = card;
         card.style.background = 'var(--background-secondary)';
         card.style.border = '1px solid var(--background-modifier-border)';
         card.style.borderRadius = '8px';
@@ -202,7 +209,7 @@ export class BatchReviewModal extends Modal {
         if (!canConfirm(this.decisions)) {
             return;
         }
-        const valid: BatchReviewItem[] = [];
+        const toCreate: { item: BatchReviewItem; url: string }[] = [];
         for (let i = 0; i < this.items.length; i++) {
             if (this.decisions[i] !== 'valid') {
                 continue;
@@ -211,14 +218,28 @@ export class BatchReviewModal extends Modal {
             const normalized = normalizeUrlInput(item.metadata.url);
             if (!normalized.valid) {
                 new Notice(`Invalid URL for ${item.app.name}: must start with http:// or https://`);
+                const card = this.cardEls[i];
+                if (card) {
+                    if (typeof card.scrollIntoView === 'function') {
+                        card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }
+                    card.style.outline = '2px solid var(--text-error, red)';
+                    card.style.outlineOffset = '2px';
+                    setTimeout(() => {
+                        card.style.outline = '';
+                        card.style.outlineOffset = '';
+                    }, 2500);
+                }
                 return;
             }
-            item.metadata.url = normalized.url;
-            valid.push(item);
+            toCreate.push({ item, url: normalized.url });
+        }
+        for (const entry of toCreate) {
+            entry.item.metadata.url = entry.url;
         }
         this.resolved = true;
         this.close();
-        this.onDone(valid);
+        this.onDone(toCreate.map(entry => entry.item));
     }
 
     onClose() {

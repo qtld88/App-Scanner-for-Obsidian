@@ -485,6 +485,11 @@ export default class AppInventoryPlugin extends Plugin {
         const notice = new Notice('Scanning applications...', 0);
         this.showProgress('App inventory: scanning…');
         
+        let added = 0;
+        let skipped = 0;
+        let pendingReview: BatchReviewItem[] = [];
+        let loopError: any = null;
+
         try {
             const installedApps = await this.appScanner.scanApplications();
             const existingNotes = await this.getExistingAppNotes();
@@ -495,11 +500,9 @@ export default class AppInventoryPlugin extends Plugin {
             const missing = await this.findMissingApps(installedApps, existingNotes);
             const orphaned = await this.findOrphanedNotes(installedApps, existingNotes);
 
-            let added = 0;
-            let skipped = 0;
             let processed = 0;
-            const pendingReview: BatchReviewItem[] = [];
 
+            try {
             for (const app of missing) {
                 processed++;
                 const progress = formatSyncStatus(processed, missing.length, app.name);
@@ -561,12 +564,21 @@ export default class AppInventoryPlugin extends Plugin {
                 }
                 pendingReview.push({ app, metadata });
             }
+            } catch (error) {
+                loopError = error;
+                console.error('Sync loop error:', error);
+            }
 
             if (orphaned.length > 0) {
                 notice.setMessage(`Found ${orphaned.length} orphaned notes`);
                 // Could add option to delete these
             }
+        } catch (error) {
+            loopError = error;
+            console.error('Sync error:', error);
+        }
 
+        try {
             if (pendingReview.length > 0) {
                 const waitingText = `App inventory: ${pendingReview.length} app(s) waiting for review`;
                 notice.setMessage(waitingText);
@@ -592,7 +604,12 @@ export default class AppInventoryPlugin extends Plugin {
             }
 
             notice.hide();
-            new Notice(`Sync complete! Added: ${added}, Skipped: ${skipped}`, 5000);
+            if (loopError) {
+                const message = loopError?.message ?? String(loopError);
+                new Notice(`Sync finished with errors: Added: ${added}, Skipped: ${skipped} (${message})`, 7000);
+            } else {
+                new Notice(`Sync complete! Added: ${added}, Skipped: ${skipped}`, 5000);
+            }
             this.showSummary(formatSyncSummary(added, skipped));
         } catch (error) {
             notice.hide();
@@ -856,7 +873,7 @@ class AppInventorySettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Review before saving')
-            .setDesc('Always show the review modal before creating a note. When off, notes are created automatically unless the LLM is uncertain or a field is missing')
+            .setDesc('Queue every new app in the review window instead of creating notes automatically. When off (default), confident complete apps are created automatically and only uncertain or incomplete apps go to the batch review window at the end of the sync')
             .addToggle(toggle => toggle
                 .setValue(this.plugin.settings.reviewBeforeSaving)
                 .onChange(async (value) => {

@@ -30,7 +30,8 @@ export function bulkDecisions(count: number, choice: 'valid' | 'skip'): ReviewDe
 
 export function normalizeUrlInput(raw: string): { url: string; valid: boolean } {
     const trimmed = (raw || '').trim();
-    if (trimmed === '' || trimmed === 'https://' || trimmed === 'http://') {
+    const lower = trimmed.toLowerCase();
+    if (trimmed === '' || lower === 'https://' || lower === 'http://') {
         return { url: '', valid: true };
     }
     if (/^https?:\/\//i.test(trimmed)) {

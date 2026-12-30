@@ -172,6 +172,7 @@ node --test 'tests/**/*.test.ts'
 ├── app-hints.ts         # Pure bundle/GitHub/iTunes hint helpers
 ├── app-enricher.ts      # plutil, codesign, feed and GitHub lookups
 ├── note-content.ts      # Pure note frontmatter builder
+├── review-batch.ts      # Pure batch review helpers (decisions, URL normalization)
 ├── app-scanner.ts       # Application scanning logic
 ├── modals.ts            # UI modals for user input
 ├── manifest.json        # Plugin metadata
@@ -183,7 +184,6 @@ node --test 'tests/**/*.test.ts'
 - [ ] Windows support
 - [ ] Linux support
 - [ ] Custom templates for app notes
-- [ ] Batch editing of multiple apps
 - [ ] Export/import of app inventory
 - [ ] Integration with package managers (Homebrew, etc.)
 - [ ] Update detection for existing apps

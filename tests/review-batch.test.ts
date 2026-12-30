@@ -32,7 +32,7 @@ test('bulkDecisions fills every slot', () => {
 });
 
 test('normalizeUrlInput accepts empty, bare schemes and http(s) URLs', () => {
-    for (const raw of ['', '   ', 'https://', '  http://  ']) {
+    for (const raw of ['', '   ', 'https://', '  http://  ', 'HTTPS://', 'Http://']) {
         assert.deepEqual(normalizeUrlInput(raw), { url: '', valid: true });
     }
     assert.deepEqual(normalizeUrlInput('  https://a.com/x  '), { url: 'https://a.com/x', valid: true });
