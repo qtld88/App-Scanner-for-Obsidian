@@ -1,5 +1,3 @@
-import type { AppHints } from './app-hints';
-
 export type Provider = 'ollama' | 'opencode' | 'opencode-go' | 'gemini' | 'claude' | 'openai';
 
 export const PROVIDERS: Provider[] = ['ollama', 'opencode', 'opencode-go', 'gemini', 'claude', 'openai'];
@@ -37,32 +35,13 @@ export interface LLMRequestOptions {
     ollamaUrl: string;
 }
 
-function formatHintsContext(hints: AppHints): string {
-    const lines: string[] = [];
-    if (hints.bundleId) lines.push(`Bundle ID: ${hints.bundleId}`);
-    if (hints.version) lines.push(`Version: ${hints.version}`);
-    if (hints.copyright) lines.push(`Copyright: ${hints.copyright}`);
-    if (hints.category) lines.push(`Category: ${hints.category}`);
-    if (hints.signer) {
-        lines.push(`Signed by: ${hints.signer}${hints.teamId ? ` (${hints.teamId})` : ''}`);
-    }
-    if (hints.feedUrl) lines.push(`Update feed: ${hints.feedUrl}`);
-    if (hints.githubUrl) {
-        const desc = hints.githubDescription ? ` — ${hints.githubDescription}` : '';
-        lines.push(`GitHub: ${hints.githubUrl}${desc}`);
-    }
-    if (hints.website) lines.push(`Website: ${hints.website}`);
-    if (hints.storeDescription) lines.push(`App Store description: ${hints.storeDescription}`);
-    return lines.join('\n');
-}
-
-export function buildPrompt(appName: string, website: string | null, hints?: AppHints): string {
-    const site = hints?.website || website;
-    const context = site
-        ? `Application name: ${appName}\nWebsite: ${site}`
+export function buildPrompt(appName: string, website: string | null, hintsContext?: string): string {
+    const context = website
+        ? `Application name: ${appName}\nWebsite: ${website}`
         : `Application name: ${appName} (no website found)`;
-    const hintsBlock = hints ? formatHintsContext(hints) : '';
-    const contextBlock = hintsBlock ? `${context}\n${hintsBlock}` : context;
+    const contextBlock = hintsContext && hintsContext.trim().length > 0
+        ? `${context}\n${hintsContext}`
+        : context;
 
     return `${contextBlock}
 

@@ -12,7 +12,7 @@ import {
     needsReview,
     parseAppMetadata,
 } from '../llm-providers.ts';
-import { emptyHints } from '../app-hints.ts';
+import { buildHintsContext, emptyHints } from '../app-hints.ts';
 
 const prompt = 'PROMPT';
 
@@ -311,7 +311,7 @@ test('buildPrompt includes non-empty app hints', () => {
         version: '1.0',
         website: 'https://x.be',
     };
-    const prompt = buildPrompt('Xapp', null, hints);
+    const prompt = buildPrompt('Xapp', null, buildHintsContext(hints));
     assert.ok(prompt.includes('Bundle ID: be.x.app'));
     assert.ok(prompt.includes('Version: 1.0'));
     assert.ok(prompt.includes('Website: https://x.be'));

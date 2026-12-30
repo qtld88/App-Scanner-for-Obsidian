@@ -84,6 +84,10 @@ test('githubFromFeedUrl maps github.io feeds and plain hosts', () => {
         githubUrl: '',
         website: 'https://www.example.com',
     });
+    assert.deepEqual(githubFromFeedUrl('https://github.com/stonerl/Thaw/releases/latest'), {
+        githubUrl: 'https://github.com/stonerl/Thaw',
+        website: '',
+    });
     assert.equal(githubFromFeedUrl('not a url'), null);
     assert.equal(githubFromFeedUrl(''), null);
 });

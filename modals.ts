@@ -6,6 +6,7 @@ export class AppMetadataModal extends Modal {
     private appName: string;
     private onSubmit: (metadata: AppMetadata) => void;
     private onSkip: () => void;
+    private resolved = false;
 
     constructor(
         app: App,
@@ -93,6 +94,7 @@ export class AppMetadataModal extends Modal {
         
         buttonContainer.createEl('button', { text: 'Skip' })
             .addEventListener('click', () => {
+                this.resolved = true;
                 this.close();
                 this.onSkip();
             });
@@ -102,6 +104,7 @@ export class AppMetadataModal extends Modal {
             cls: 'mod-cta'
         }).addEventListener('click', () => {
             if (this.validateMetadata()) {
+                this.resolved = true;
                 this.close();
                 this.onSubmit(this.metadata);
             }
@@ -113,7 +116,7 @@ export class AppMetadataModal extends Modal {
         if (url === 'https://' || url === 'http://') {
             url = '';
         }
-        if (url !== '' && !/^https?:\/\//.test(url)) {
+        if (url !== '' && !/^https?:\/\//i.test(url)) {
             new Notice('URL must start with http:// or https://');
             return false;
         }
@@ -124,6 +127,10 @@ export class AppMetadataModal extends Modal {
     onClose() {
         const { contentEl } = this;
         contentEl.empty();
+        if (!this.resolved) {
+            this.resolved = true;
+            this.onSkip();
+        }
     }
 }
 

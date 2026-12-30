@@ -1,4 +1,5 @@
-import { exec } from 'child_process';
+import { requestUrl } from 'obsidian';
+import { execFile } from 'child_process';
 import { promisify } from 'util';
 import {
     AppHints,
@@ -10,10 +11,11 @@ import {
     pickGithubRepo,
 } from './app-hints';
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 const hintsCache = new Map<string, AppHints>();
 let lastGithubCall = 0;
+let githubQueue: Promise<unknown> = Promise.resolve();
 
 function hostOf(url: string): string {
     try {
@@ -24,16 +26,18 @@ function hostOf(url: string): string {
 }
 
 async function headOk(url: string): Promise<boolean> {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3000);
-    try {
-        const response = await fetch(url, { method: 'HEAD', signal: controller.signal });
-        return response.ok;
-    } catch {
-        return false;
-    } finally {
+    const request = requestUrl({ url, method: 'HEAD', throw: false })
+        .then(response => response.status >= 200 && response.status < 300)
+        .catch(() => false);
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<boolean>(resolve => {
+        timeoutId = setTimeout(() => resolve(false), 3000);
+    });
+    const result = await Promise.race([request, timeout]);
+    if (timeoutId !== undefined) {
         clearTimeout(timeoutId);
     }
+    return result;
 }
 
 async function throttleGithub(): Promise<void> {
@@ -43,6 +47,32 @@ async function throttleGithub(): Promise<void> {
         await new Promise(resolve => setTimeout(resolve, wait));
     }
     lastGithubCall = Date.now();
+}
+
+function runGithubSerialized<T>(task: () => Promise<T>): Promise<T> {
+    const run = githubQueue.then(task, task);
+    githubQueue = run.then(() => undefined, () => undefined);
+    return run;
+}
+
+async function searchGithub(searchUrl: string): Promise<{ ok: boolean; items: any[] }> {
+    return runGithubSerialized(async () => {
+        await throttleGithub();
+        try {
+            const response = await fetch(searchUrl, {
+                headers: { Accept: 'application/vnd.github+json' },
+            });
+            if (!response.ok) {
+                console.error(`GitHub search failed: HTTP ${response.status}`);
+                return { ok: false, items: [] };
+            }
+            const json = await response.json();
+            return { ok: true, items: Array.isArray(json?.items) ? json.items : [] };
+        } catch (error) {
+            console.error('GitHub search failed:', error);
+            return { ok: false, items: [] };
+        }
+    });
 }
 
 function outputOf(error: any): string {
@@ -58,14 +88,20 @@ export async function collectAppHints(app: { name: string; path: string }): Prom
     const hints = emptyHints();
 
     try {
-        const { stdout } = await execAsync(`plutil -convert json -o - "${app.path}/Contents/Info.plist"`);
+        const { stdout } = await execFileAsync('plutil', [
+            '-convert',
+            'json',
+            '-o',
+            '-',
+            `${app.path}/Contents/Info.plist`,
+        ]);
         Object.assign(hints, parseInfoPlist(JSON.parse(stdout)));
     } catch {
         // Info.plist unreadable, keep empty defaults
     }
 
     try {
-        const { stdout, stderr } = await execAsync(`codesign -dv --verbose=2 "${app.path}" 2>&1`);
+        const { stdout, stderr } = await execFileAsync('codesign', ['-dv', '--verbose=2', app.path]);
         Object.assign(hints, parseCodesign(`${stdout}\n${stderr}`));
     } catch (error) {
         Object.assign(hints, parseCodesign(outputOf(error)));
@@ -97,40 +133,31 @@ export async function collectAppHints(app: { name: string; path: string }): Prom
 
     const query = encodeURIComponent(`"${app.name}" in:name`);
     const searchUrl = `https://api.github.com/search/repositories?q=${query}&per_page=10`;
-    try {
-        await throttleGithub();
-        const response = await fetch(searchUrl, {
-            headers: { Accept: 'application/vnd.github+json' },
+    const search = await searchGithub(searchUrl);
+    let githubSucceeded = search.ok;
+
+    if (search.ok && search.items.length > 0) {
+        const picked = pickGithubRepo(search.items, {
+            appName: app.name,
+            bundleId: hints.bundleId,
+            domain: domain || null,
         });
-        if (!response.ok) {
-            console.error(`GitHub search failed: HTTP ${response.status}`);
-        } else {
-            const json = await response.json();
-            const items: any[] = Array.isArray(json?.items) ? json.items : [];
-            if (items.length > 0) {
-                const picked = pickGithubRepo(items, {
-                    appName: app.name,
-                    bundleId: hints.bundleId,
-                    domain: domain || null,
-                });
-                if (!picked.ambiguous && picked.githubUrl) {
-                    hints.githubUrl = picked.githubUrl;
-                    hints.githubDescription = picked.description;
-                    if (!website && picked.homepage) {
-                        website = /^https?:\/\//i.test(picked.homepage)
-                            ? picked.homepage
-                            : `https://${picked.homepage}`;
-                    }
-                } else if (picked.ambiguous && !hints.githubUrl) {
-                    hints.ambiguous = true;
-                }
+        if (!picked.ambiguous && picked.githubUrl) {
+            hints.githubUrl = picked.githubUrl;
+            hints.githubDescription = picked.description;
+            if (!website && picked.homepage) {
+                website = /^https?:\/\//i.test(picked.homepage)
+                    ? picked.homepage
+                    : `https://${picked.homepage}`;
             }
+        } else if (picked.ambiguous && !hints.githubUrl) {
+            hints.ambiguous = true;
         }
-    } catch (error) {
-        console.error('GitHub search failed:', error);
     }
 
     hints.website = website;
-    hintsCache.set(app.path, { ...hints });
+    if (githubSucceeded) {
+        hintsCache.set(app.path, { ...hints });
+    }
     return { ...hints };
 }

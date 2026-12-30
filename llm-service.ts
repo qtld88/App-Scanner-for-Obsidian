@@ -9,7 +9,7 @@ import {
     extractLLMText,
     parseAppMetadata,
 } from './llm-providers';
-import { AppHints, emptyHints, parseItunesLookup } from './app-hints';
+import { AppHints, buildHintsContext, emptyHints, parseItunesLookup } from './app-hints';
 
 export type { AppMetadata } from './llm-providers';
 import type { AppMetadata } from './llm-providers';
@@ -115,8 +115,8 @@ export class LLMService {
                     });
                     const info = parseItunesLookup(lookup.json);
                     if (info) {
-                        if (info.trackViewUrl || info.sellerUrl) {
-                            effective.website = info.trackViewUrl || info.sellerUrl;
+                        if (info.sellerUrl || info.trackViewUrl) {
+                            effective.website = info.sellerUrl || info.trackViewUrl;
                         }
                         if (info.description) {
                             effective.storeDescription = info.description;
@@ -128,7 +128,7 @@ export class LLMService {
             }
 
             const website = effective.website || await this.findWebsite(appName);
-            const prompt = buildPrompt(appName, website, effective);
+            const prompt = buildPrompt(appName, website, buildHintsContext(effective));
             const model = this.models[provider] || DEFAULT_MODELS[provider];
             const req = buildLLMRequest(provider, {
                 model,
@@ -149,8 +149,16 @@ export class LLMService {
                 return null;
             }
             const metadata = parseAppMetadata(text);
-            if (metadata && effective.ambiguous) {
-                metadata.uncertain = true;
+            if (metadata) {
+                const verifiedWebsite = (effective.website || '').trim();
+                if (verifiedWebsite) {
+                    metadata.url = verifiedWebsite;
+                } else {
+                    metadata.uncertain = true;
+                }
+                if (effective.ambiguous) {
+                    metadata.uncertain = true;
+                }
             }
             return metadata;
         } catch (error) {

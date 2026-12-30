@@ -114,6 +114,16 @@ export function githubFromFeedUrl(feedUrl: string): { githubUrl: string; website
         };
     }
 
+    if (host === 'github.com' || host === 'www.github.com') {
+        const segments = parsed.pathname.split('/').filter(Boolean);
+        const owner = segments[0] || '';
+        const repo = segments[1] || '';
+        return {
+            githubUrl: owner && repo ? `https://github.com/${owner}/${repo}` : '',
+            website: '',
+        };
+    }
+
     return { githubUrl: '', website: `https://${host}` };
 }
 

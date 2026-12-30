@@ -14,8 +14,8 @@ test('buildNoteContent includes link when url is present', () => {
     const content = buildNoteContent(base, 'Foo_icon.png', 'Foo');
     assert.equal(content, `---
 tags:
-  - dev
-  - tools
+  - "dev"
+  - "tools"
 type: application
 link: "[🔗](https://a.com)"
 FOSS: true
@@ -30,7 +30,7 @@ test('buildNoteContent omits the link line when url is empty or whitespace', () 
         const content = buildNoteContent({ ...base, url }, 'Foo_icon.png', 'Foo');
         assert.ok(!content.includes('link:'), JSON.stringify(url));
         assert.ok(content.includes('type: application\nFOSS: true'));
-        assert.ok(content.includes('tags:\n  - dev\n  - tools\n'));
+        assert.ok(content.includes('tags:\n  - "dev"\n  - "tools"\n'));
     }
 });
 
@@ -39,4 +39,14 @@ test('buildNoteContent falls back to the generated icon name', () => {
     assert.ok(content.includes('icon: "[[Foo_icon.png]]"'));
     assert.ok(content.includes('FOSS: true'));
     assert.ok(content.endsWith('---\nAn app\n'));
+});
+
+test('buildNoteContent emits tags: [] when there are no tags and quotes special tags', () => {
+    const empty = buildNoteContent({ ...base, tags: [] }, '', 'Foo');
+    assert.ok(empty.includes('tags: []\n'));
+    assert.ok(!empty.includes('tags:\n'));
+
+    const tricky = buildNoteContent({ ...base, tags: ['a: b', 'c #d'] }, '', 'Foo');
+    assert.ok(tricky.includes('  - "a: b"\n'));
+    assert.ok(tricky.includes('  - "c #d"\n'));
 });
