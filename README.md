@@ -21,7 +21,7 @@ Plugin id: `app-inventory`
 - ✏️ **Manual Override**: Review and edit AI suggestions before saving
 - 🔄 **Orphan Detection**: Identifies notes for uninstalled applications
 - 📊 **Live progress in the status bar**: Sync progress and the final summary stay visible in the main window even when the settings tab is closed; click the status bar item to reopen plugin settings
-- ⚠️ **Quit warning during sync**: Closing the Obsidian window while a sync is running asks for confirmation before interrupting it
+- ⚠️ **Quit warning during sync**: Quitting Obsidian (Cmd+Q) or closing the window while a sync is running is blocked by a confirmation modal ("Keep syncing" / "Quit anyway") so a sync is not interrupted silently
 
 ## Requirements
 

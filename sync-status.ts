@@ -13,3 +13,7 @@ export function quitWarningMessage(): string {
 export function shouldWarnOnQuit(syncing: boolean): boolean {
     return syncing;
 }
+
+export function shouldBlockQuit(syncing: boolean, allowQuit: boolean): boolean {
+    return syncing && !allowQuit;
+}

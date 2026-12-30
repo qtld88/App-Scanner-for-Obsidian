@@ -4,6 +4,7 @@ import {
     formatSyncStatus,
     formatSyncSummary,
     quitWarningMessage,
+    shouldBlockQuit,
     shouldWarnOnQuit,
 } from '../sync-status.ts';
 
@@ -39,4 +40,11 @@ test('quitWarningMessage is the stable status bar/notice text', () => {
 test('shouldWarnOnQuit only when syncing', () => {
     assert.equal(shouldWarnOnQuit(true), true);
     assert.equal(shouldWarnOnQuit(false), false);
+});
+
+test('shouldBlockQuit blocks only while syncing and not allowed', () => {
+    assert.equal(shouldBlockQuit(true, false), true);
+    assert.equal(shouldBlockQuit(true, true), false);
+    assert.equal(shouldBlockQuit(false, false), false);
+    assert.equal(shouldBlockQuit(false, true), false);
 });

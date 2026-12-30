@@ -184,3 +184,56 @@ export class RetryModal extends Modal {
         contentEl.empty();
     }
 }
+
+export class QuitDuringSyncModal extends Modal {
+    private onKeepSyncing: () => void;
+    private onQuitAnyway: () => void;
+    private resolved = false;
+
+    constructor(
+        app: App,
+        onKeepSyncing: () => void,
+        onQuitAnyway: () => void
+    ) {
+        super(app);
+        this.onKeepSyncing = onKeepSyncing;
+        this.onQuitAnyway = onQuitAnyway;
+    }
+
+    onOpen() {
+        const { contentEl } = this;
+        contentEl.empty();
+
+        contentEl.createEl('h2', { text: 'Sync in progress' });
+        contentEl.createEl('p', { text: 'A sync is still running. Quitting now will interrupt it.' });
+
+        const buttonContainer = contentEl.createDiv({ cls: 'modal-button-container' });
+
+        const keepButton = buttonContainer.createEl('button', {
+            text: 'Keep syncing',
+            cls: 'mod-cta'
+        });
+        keepButton.addEventListener('click', () => {
+            this.resolved = true;
+            this.close();
+            this.onKeepSyncing();
+        });
+        setTimeout(() => keepButton.focus(), 0);
+
+        buttonContainer.createEl('button', { text: 'Quit anyway' })
+            .addEventListener('click', () => {
+                this.resolved = true;
+                this.close();
+                this.onQuitAnyway();
+            });
+    }
+
+    onClose() {
+        const { contentEl } = this;
+        contentEl.empty();
+        if (!this.resolved) {
+            this.resolved = true;
+            this.onKeepSyncing();
+        }
+    }
+}

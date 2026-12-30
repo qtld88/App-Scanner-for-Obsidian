@@ -11,11 +11,11 @@ import {
     needsReview,
 } from './llm-providers';
 import { AppScanner, Application } from './app-scanner';
-import { AppMetadataModal, RetryModal } from './modals';
+import { AppMetadataModal, QuitDuringSyncModal, RetryModal } from './modals';
 import { AppHints, emptyHints } from './app-hints';
 import { collectAppHints } from './app-enricher';
 import { buildNoteContent } from './note-content';
-import { formatSyncStatus, formatSyncSummary, quitWarningMessage, shouldWarnOnQuit } from './sync-status';
+import { formatSyncStatus, formatSyncSummary, quitWarningMessage, shouldBlockQuit, shouldWarnOnQuit } from './sync-status';
 
 export default class AppInventoryPlugin extends Plugin {
     settings: AppInventorySettings;
@@ -24,6 +24,10 @@ export default class AppInventoryPlugin extends Plugin {
     private syncIntervalId: number | null = null;
     private syncing = false;
     private quitWarned = false;
+    private allowQuit = false;
+    private quitModalOpen = false;
+    private electronRemote: any = null;
+    private beforeQuitHandler: ((event: any) => void) | null = null;
     private statusBarEl: HTMLElement;
     private statusHideTimeout: number | null = null;
 
@@ -74,14 +78,78 @@ export default class AppInventoryPlugin extends Plugin {
             }
         });
 
+        this.setupElectronQuitGuard();
+
         if (this.settings.autoSync) {
             this.startAutoSync();
+        }
+    }
+
+    private setupElectronQuitGuard(): void {
+        try {
+            const nodeRequire: any = (window as any).require || (globalThis as any).require;
+            if (typeof nodeRequire !== 'function') {
+                return;
+            }
+            const electron = nodeRequire('electron');
+            let remote = electron?.remote ?? null;
+            if (!remote) {
+                try {
+                    remote = nodeRequire('@electron/remote');
+                } catch {
+                    remote = null;
+                }
+            }
+            if (!remote?.app?.on) {
+                return;
+            }
+            this.electronRemote = remote;
+            this.beforeQuitHandler = (event: any) => {
+                if (!shouldBlockQuit(this.syncing, this.allowQuit)) {
+                    return;
+                }
+                event.preventDefault();
+                if (this.quitModalOpen) {
+                    return;
+                }
+                this.quitModalOpen = true;
+                new QuitDuringSyncModal(
+                    this.app,
+                    () => {
+                        this.quitModalOpen = false;
+                    },
+                    () => {
+                        this.quitModalOpen = false;
+                        this.allowQuit = true;
+                        this.quitApplication();
+                    }
+                ).open();
+            };
+            remote.app.on('before-quit', this.beforeQuitHandler);
+        } catch (error) {
+            console.error('Failed to register before-quit guard:', error);
+        }
+    }
+
+    private quitApplication(): void {
+        try {
+            this.electronRemote.app.quit();
+        } catch (error) {
+            console.error('Failed to quit application:', error);
         }
     }
 
     onunload() {
         this.stopAutoSync();
         this.hideProgress();
+        if (this.beforeQuitHandler && this.electronRemote?.app?.removeListener) {
+            try {
+                this.electronRemote.app.removeListener('before-quit', this.beforeQuitHandler);
+            } catch (error) {
+                console.error('Failed to remove before-quit guard:', error);
+            }
+        }
+        this.beforeQuitHandler = null;
     }
 
     private showProgress(text: string): void {
@@ -148,6 +216,7 @@ export default class AppInventoryPlugin extends Plugin {
         }
 
         this.syncing = true;
+        this.allowQuit = false;
         const notice = new Notice('Scanning applications...', 0);
         this.showProgress('App inventory: scanning…');
         
