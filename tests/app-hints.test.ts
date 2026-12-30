@@ -9,6 +9,9 @@ import {
     parseInfoPlist,
     parseItunesLookup,
     isParkedPage,
+    nameDomainCandidates,
+    pageMentionsApp,
+    parseSearchResults,
     pickGithubRepo,
     scoreGithubRepo,
 } from '../app-hints.ts';
@@ -374,4 +377,93 @@ test('copyright-derived owner match scores +2 and picks ilyamiskov/caps-pulse', 
     );
     assert.equal(slash.ambiguous, false);
     assert.equal(slash.githubUrl, 'https://github.com/toniforster/filmthing');
+});
+
+test('fork repos score 0 and are ignored by the picker', () => {
+    const repo = { full_name: 'acme/Foo', homepage: 'https://foo.com', fork: true };
+    assert.equal(
+        scoreGithubRepo(repo, { appName: 'Foo', bundleId: 'com.acme.foo', domain: 'foo.com', signer: '', copyright: '' }),
+        0,
+    );
+    const picked = pickGithubRepo(
+        [
+            { ...repo, stargazers_count: 9999, description: 'fork' },
+            { full_name: 'other/Foo', fork: false, homepage: null, stargazers_count: 1, description: 'original' },
+        ],
+        { appName: 'Foo', bundleId: 'com.zzz.foo', domain: null, signer: '', copyright: '' },
+    );
+    assert.equal(picked.ambiguous, false);
+    assert.equal(picked.githubUrl, 'https://github.com/other/Foo');
+});
+
+test('tie-break prefers more stars among equal scores and homepage presence', () => {
+    const picked = pickGithubRepo(
+        [
+            { full_name: 'acme/Foo', fork: false, homepage: 'https://a.com', stargazers_count: 10, description: 'a' },
+            { full_name: 'other/Foo', fork: false, homepage: 'https://b.com', stargazers_count: 500, description: 'b' },
+        ],
+        { appName: 'Foo', bundleId: 'com.zzz.foo', domain: null, signer: '', copyright: '' },
+    );
+    assert.equal(picked.ambiguous, false);
+    assert.equal(picked.githubUrl, 'https://github.com/other/Foo');
+
+    const frozen = pickGithubRepo(
+        [
+            { full_name: 'acme/Foo', fork: false, homepage: null, stargazers_count: 0, description: 'a' },
+            { full_name: 'other/Foo', fork: false, homepage: null, stargazers_count: 0, description: 'b' },
+        ],
+        { appName: 'Foo', bundleId: 'com.zzz.foo', domain: null, signer: '', copyright: '' },
+    );
+    assert.equal(frozen.ambiguous, true);
+});
+
+test('nameDomainCandidates derives five domains from the normalized app name', () => {
+    assert.deepEqual(nameDomainCandidates('Llama'), [
+        'https://llama.com',
+        'https://llama.org',
+        'https://llama.app',
+        'https://llama.io',
+        'https://llama.dev',
+    ]);
+    assert.deepEqual(nameDomainCandidates('Caps Pulse!'), [
+        'https://capspulse.com',
+        'https://capspulse.org',
+        'https://capspulse.app',
+        'https://capspulse.io',
+        'https://capspulse.dev',
+    ]);
+    assert.deepEqual(nameDomainCandidates('---'), []);
+});
+
+test('pageMentionsApp checks case-insensitive app name presence', () => {
+    assert.equal(pageMentionsApp('<title>Llama · Your AI</title>', 'Llama'), true);
+    assert.equal(pageMentionsApp('<body>Welcome to the LLAMA app</body>', 'Llama'), true);
+    assert.equal(pageMentionsApp('<title>Unrelated</title>', 'Llama'), false);
+    assert.equal(pageMentionsApp('', 'Llama'), false);
+    assert.equal(pageMentionsApp('<title>Foo</title>', '   '), false);
+});
+
+test('parseSearchResults parses Bing result links and decodes redirects', () => {
+    const encoded = 'a1' + Buffer.from('https://www.blender.org/').toString('base64url');
+    const encoded2 = 'a1' + Buffer.from('https://example.org/llam').toString('base64url');
+    const html = `
+        <h2><a target="_blank" href="https://www.bing.com/ck/a?!&amp;&amp;u=${encoded}&amp;ntb=1">Blender <strong>official</strong></a></h2>
+        <h2><a href="https://www.bing.com/ck/a?u=${encoded2}">Llama &amp; friends</a></h2>
+        <h2><a href="https://docs.blender.org/manual">Docs</a></h2>
+        <h2><a href="https://docs.blender.org/manual">Duplicate</a></h2>
+    `;
+    const results = parseSearchResults(html, 'bing');
+    assert.equal(results.length, 3);
+    assert.equal(results[0].url, 'https://www.blender.org/');
+    assert.equal(results[0].title, 'Blender official');
+    assert.equal(results[1].url, 'https://example.org/llam');
+    assert.equal(results[1].title, 'Llama & friends');
+    assert.equal(results[2].url, 'https://docs.blender.org/manual');
+});
+
+test('parseSearchResults caps results at five', () => {
+    const links = Array.from({ length: 8 }, (_, i) => `<h2><a href="https://e${i}.com/">T${i}</a></h2>`).join('');
+    const results = parseSearchResults(links, 'bing');
+    assert.equal(results.length, 5);
+    assert.equal(results[4].url, 'https://e4.com/');
 });

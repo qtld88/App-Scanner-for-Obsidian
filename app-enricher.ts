@@ -7,7 +7,10 @@ import {
     emptyHints,
     githubFromFeedUrl,
     isParkedPage,
+    nameDomainCandidates,
+    pageMentionsApp,
     parseCodesign,
+    parseSearchResults,
     parseInfoPlist,
     pickGithubRepo,
 } from './app-hints';
@@ -26,19 +29,119 @@ function hostOf(url: string): string {
     }
 }
 
-async function probeWebsite(url: string): Promise<boolean> {
+async function fetchPage(url: string, timeoutMs: number): Promise<string | null> {
     const request = requestUrl({ url, method: 'GET', throw: false })
-        .then(response => response.status === 200 && !isParkedPage(response.text))
-        .catch(() => false);
+        .then(response => response.status === 200 ? (response.text ?? '') : null)
+        .catch(() => null);
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<boolean>(resolve => {
-        timeoutId = setTimeout(() => resolve(false), 3000);
+    const timeout = new Promise<null>(resolve => {
+        timeoutId = setTimeout(() => resolve(null), timeoutMs);
     });
     const result = await Promise.race([request, timeout]);
     if (timeoutId !== undefined) {
         clearTimeout(timeoutId);
     }
     return result;
+}
+
+async function probeWebsite(url: string, requireMention?: string): Promise<boolean> {
+    const html = await fetchPage(url, 3000);
+    if (!html) {
+        return false;
+    }
+    if (isParkedPage(html)) {
+        return false;
+    }
+    if (requireMention && !pageMentionsApp(html, requireMention)) {
+        return false;
+    }
+    return true;
+}
+
+const IGNORED_SEARCH_DOMAINS = [
+    'github.com',
+    'facebook.com',
+    'twitter.com',
+    'x.com',
+    'reddit.com',
+    'linkedin.com',
+    'wikipedia.org',
+    'youtube.com',
+    'apple.com',
+    'macupdate.com',
+    'softpedia.com',
+    'alternativeto.net',
+    'producthunt.com',
+    'crunchbase.com',
+    'duckduckgo.com',
+    'bing.com',
+    'mojeek.com',
+    'startpage.com',
+    'brave.com',
+    'instagram.com',
+    'tiktok.com',
+    'pinterest.com',
+    'medium.com',
+    'stackoverflow.com',
+    'sourceforge.net',
+];
+
+function isIgnoredSearchDomain(host: string): boolean {
+    const clean = host.toLowerCase().replace(/^www\./, '');
+    return IGNORED_SEARCH_DOMAINS.some(domain => clean === domain || clean.endsWith(`.${domain}`));
+}
+
+export async function searchWebsite(appName: string, signer: string): Promise<string | null> {
+    try {
+        const cleanSigner = (signer || '').trim();
+        const query = cleanSigner
+            ? `"${appName}" ${cleanSigner} app`
+            : `"${appName}" macOS app`;
+        const searchUrl = `https://www.bing.com/search?q=${encodeURIComponent(query)}&setlang=en&cc=us`;
+        const html = await fetchPage(searchUrl, 5000);
+        if (!html) {
+            return null;
+        }
+        const results = parseSearchResults(html, 'bing').slice(0, 5);
+        const lowerName = appName.trim().toLowerCase();
+        const normalizedName = lowerName.replace(/[^a-z0-9]/g, '');
+        for (const result of results) {
+            let host = '';
+            let pathText = '';
+            try {
+                const parsed = new URL(result.url);
+                host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+                pathText = decodeURIComponent(`${parsed.pathname}${parsed.search}`).toLowerCase();
+            } catch {
+                continue;
+            }
+            if (isIgnoredSearchDomain(host)) {
+                continue;
+            }
+            const hostCompact = host.replace(/[^a-z0-9]/g, '');
+            const domainMatches = normalizedName.length > 0 && hostCompact.includes(normalizedName);
+            const titleText = result.title.toLowerCase();
+            const haystack = `${pathText} ${titleText}`;
+            const textMatches = (lowerName.length > 0 && haystack.includes(lowerName)) ||
+                (normalizedName.length > 0 && haystack.replace(/[^a-z0-9]/g, '').includes(normalizedName));
+            if (!domainMatches && !textMatches) {
+                continue;
+            }
+            const page = await fetchPage(result.url, 5000);
+            if (!page || isParkedPage(page)) {
+                continue;
+            }
+            const titleMatch = page.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+            const title = titleMatch ? titleMatch[1] : '';
+            if (!title || !pageMentionsApp(title, appName)) {
+                continue;
+            }
+            return result.url;
+        }
+    } catch (error) {
+        console.error('Web search failed:', error);
+    }
+    return null;
 }
 
 async function throttleGithub(): Promise<void> {
@@ -130,9 +233,18 @@ export async function collectAppHints(app: { name: string; path: string }): Prom
         }
     }
 
+    if (!website) {
+        for (const candidate of nameDomainCandidates(app.name)) {
+            if (await probeWebsite(candidate, app.name)) {
+                website = candidate;
+                break;
+            }
+        }
+    }
+
     const domain = website ? hostOf(website) : hostOf(domainCandidatesFromBundleId(hints.bundleId)[0] ?? '');
 
-    const query = encodeURIComponent(`"${app.name}" in:name`);
+    const query = encodeURIComponent(`"${app.name}" in:name fork:false`);
     const searchUrl = `https://api.github.com/search/repositories?q=${query}&per_page=10`;
     const search = await searchGithub(searchUrl);
     let githubSucceeded = search.ok;

@@ -11,6 +11,7 @@ import {
     parseAppMetadata,
 } from './llm-providers';
 import { AppHints, buildHintsContext, emptyHints, parseItunesLookup } from './app-hints';
+import { searchWebsite } from './app-enricher';
 
 export type { AppMetadata } from './llm-providers';
 import type { AppMetadata } from './llm-providers';
@@ -128,6 +129,14 @@ export class LLMService {
                     }
                 } catch (error) {
                     console.error('iTunes lookup failed:', error);
+                }
+            }
+
+            if (!effective.website) {
+                const found = await searchWebsite(appName, effective.signer);
+                if (found) {
+                    effective.website = found;
+                    effective.webSearchUsed = true;
                 }
             }
 

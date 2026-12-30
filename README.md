@@ -8,13 +8,13 @@ Plugin id: `app-inventory`
 
 - 🔍 **Automatic Application Scanning**: Scans your system's Applications folder and creates notes for each app
 - 🤖 **AI-Powered Metadata**: Uses your chosen LLM provider to automatically generate:
-  - Tags (productivity, design, development, etc.)
-  - Official website URLs
-  - FOSS/Open Source status
-  - Brief descriptions
+  - Tags (3-5 lowercase English tags)
+  - Official website URLs only when known (verified hints win, never guessed)
+  - FOSS/Open Source status from licence knowledge
+  - A one-sentence description, always filled
 - 💾 **Auto-save + batch review**: Notes are created automatically when the LLM is confident; apps that are uncertain or missing fields are collected and shown in one batch review window at the end of the sync
 - 🔗 **No invented URLs**: the plugin never keeps an unverified LLM-guessed URL — it uses the verified site (Info.plist/feed/domain/iTunes) if known, else the GitHub repo link, else leaves the URL empty and asks for review
-- 🔎 **Bundle inspection and online lookups**: Reads each app's `Info.plist` (bundle id, version, category, update feed), its `codesign` signer, and enriches the prompt with App Store (iTunes lookup), GitHub search scored against bundle id, homepage and codesign signer (parked/tiny domain pages are rejected); ambiguous GitHub matches send the app to the batch review window
+- 🔎 **Bundle inspection and online lookups**: Reads each app's `Info.plist` (bundle id, version, category, update feed), its `codesign` signer, and enriches the prompt with App Store (iTunes lookup), GitHub search (`fork:false`, scored against bundle id, homepage, codesign signer and copyright owner, star-count tie-break), bundle-id and app-name domain guesses (parked pages rejected; name domains must mention the app), and a Bing web-search fallback when no website is verified yet; ambiguous GitHub matches send the app to the batch review window
 - 🎨 **Icon Extraction**: Automatically extracts and stores application icons
 - 📅 **Scheduled Sync**: Optional automatic synchronization at configurable intervals
 - 🚫 **Blacklist Support**: Filter out unwanted applications (e.g., uninstallers)

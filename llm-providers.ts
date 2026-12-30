@@ -47,11 +47,14 @@ export function buildPrompt(appName: string, website: string | null, hintsContex
 
     return `${contextBlock}
 
+You are cataloguing installed macOS applications for a personal app inventory.
+Use the application name and the hints above to identify the app.
+
 Determine for this application:
-1. Official website URL (leave the URL empty if you are not sure — never guess)
-2. Is it FOSS/Open Source? (true/false)
-3. Category tags (3-5 tags: productivity, design, development, etc.)
-4. Brief description (one sentence explaining what the app does)
+1. Official website URL (leave the URL empty if you are not sure — never guess; a verified website hint is authoritative)
+2. Is it FOSS/Open Source? (true/false, from your licence knowledge)
+3. Category tags (3-5 lowercase English tags: productivity, design, development, etc.)
+4. Brief description (ALWAYS fill this: one clear sentence explaining what the app does)
 5. Unsure about anything above (unknown app, guessed website, unsure category)? (true/false)
 
 Reply ONLY with JSON:

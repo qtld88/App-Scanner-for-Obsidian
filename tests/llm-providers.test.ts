@@ -33,6 +33,10 @@ test('buildPrompt includes name, website and JSON instructions', () => {
     assert.ok(withSite.includes('Website: https://bear.com'));
     assert.ok(withSite.includes('Reply ONLY with JSON:'));
     assert.ok(withSite.includes('never guess'));
+    assert.ok(withSite.includes('installed macOS applications'));
+    assert.ok(withSite.includes('ALWAYS fill this'));
+    assert.ok(withSite.includes('lowercase English tags'));
+    assert.ok(withSite.includes('licence knowledge'));
     assert.ok(withSite.includes('{"url":"","foss":false'));
     assert.ok(withSite.includes('"uncertain":false'));
     assert.ok(withSite.toLowerCase().includes('unsure'));
