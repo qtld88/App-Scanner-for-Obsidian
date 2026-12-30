@@ -304,7 +304,7 @@ export function buildHintsContext(hints: AppHints): string {
     if (hints.websiteTitle) lines.push(`Website title: ${hints.websiteTitle}`);
     if (hints.websiteDescription) lines.push(`Website description: ${hints.websiteDescription}`);
     if (hints.storeDescription) lines.push(`App Store description: ${hints.storeDescription}`);
-    return lines.join('\n');
+    return lines.map(line => (line.length > 200 ? line.slice(0, 200) : line)).join('\n');
 }
 
 export function parseItunesLookup(json: any): { trackViewUrl: string; sellerUrl: string; description: string } | null {

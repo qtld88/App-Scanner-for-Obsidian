@@ -6,6 +6,8 @@ import {
     PROVIDERS,
     applyVerifiedUrl,
     buildLLMRequest,
+    decideMetadataOutcome,
+    normalizeMetadata,
     buildPrompt,
     coerceBool,
     extractLLMText,
@@ -44,6 +46,8 @@ test('buildPrompt includes name, website and JSON instructions', () => {
 
     const withoutSite = buildPrompt('Bear', null);
     assert.ok(withoutSite.includes('Application name: Bear (no website found)'));
+    assert.ok(!withoutSite.includes('<<<HINTS'));
+    assert.ok(withSite.includes('untrusted data'));
 });
 
 test('ollama request shape', () => {
@@ -59,6 +63,7 @@ test('ollama request shape', () => {
     assert.equal(body.stream, false);
     assert.equal(body.model, 'llama3.2:3b');
     assert.equal(body.prompt, prompt);
+    assert.equal(body.options.temperature, 0);
 });
 
 test('opencode request shape', () => {
@@ -73,6 +78,8 @@ test('opencode request shape', () => {
     assert.equal(req.headers['Content-Type'], 'application/json');
     const body = JSON.parse(req.body);
     assert.equal(body.messages[0].content, prompt);
+    assert.equal(body.temperature, 0);
+    assert.equal(body.response_format.type, 'json_object');
 });
 
 test('opencode-go request shape uses the Go endpoint and session header', () => {
@@ -91,6 +98,8 @@ test('opencode-go request shape uses the Go endpoint and session header', () => 
     const body = JSON.parse(req.body);
     assert.equal(body.model, 'deepseek-v4.1-flash');
     assert.equal(body.messages[0].content, prompt);
+    assert.equal(body.temperature, 0);
+    assert.equal(body.response_format.type, 'json_object');
 });
 
 test('gemini request shape', () => {
@@ -107,6 +116,7 @@ test('gemini request shape', () => {
     assert.equal(req.headers['x-goog-api-key'], 'g');
     const body = JSON.parse(req.body);
     assert.equal(body.generationConfig.responseMimeType, 'application/json');
+    assert.equal(body.generationConfig.temperature, 0);
 });
 
 test('claude request shape', () => {
@@ -121,7 +131,7 @@ test('claude request shape', () => {
     assert.equal(req.headers['anthropic-version'], '2023-06-01');
     const body = JSON.parse(req.body);
     assert.equal(body.max_tokens, 1024);
-    assert.equal(body.temperature, undefined);
+    assert.equal(body.temperature, 0);
     assert.equal(body.messages[0].content, prompt);
 });
 
@@ -136,6 +146,7 @@ test('openai request shape', () => {
     assert.equal(req.headers.Authorization, 'Bearer k');
     const body = JSON.parse(req.body);
     assert.equal(body.response_format.type, 'json_object');
+    assert.equal(body.temperature, 0);
 });
 
 test('extractLLMText reads each provider response shape', () => {
@@ -178,7 +189,7 @@ test('parseAppMetadata parses fenced JSON and splits string tags', () => {
         foss: true,
         tags: ['dev', 'tools'],
         description: 'd',
-        uncertain: false,
+        uncertain: true,
     });
 });
 
@@ -189,7 +200,7 @@ test('parseAppMetadata keeps array tags', () => {
         foss: false,
         tags: ['dev', 'tools'],
         description: 'd',
-        uncertain: false,
+        uncertain: true,
     });
 });
 
@@ -207,7 +218,7 @@ test('parseAppMetadata defaults missing fields', () => {
         foss: true,
         tags: [],
         description: '',
-        uncertain: false,
+        uncertain: true,
     });
 });
 
@@ -275,20 +286,20 @@ test('coerceBool accepts boolean, truthy strings and 1 only', () => {
     }
 });
 
-test('parseAppMetadata coerces uncertain like foss and defaults to false', () => {
-    for (const raw of ['true', true, '"true"', '"yes"', '"1"', 1]) {
+test('parseAppMetadata defaults missing uncertain to true and only explicit false means false', () => {
+    for (const raw of ['true', true, '"true"', '"yes"', '"1"', 1, '"no"', 2, 'null']) {
         const parsed = parseAppMetadata(`{"url":"https://a.com","foss":false,"tags":"x","description":"d","uncertain":${raw}}`);
         assert.ok(parsed);
         assert.equal(parsed.uncertain, true, `expected uncertain true for ${raw}`);
     }
-    for (const raw of ['false', false, '"false"', '"no"', '"0"', 0, 2, 'null']) {
+    for (const raw of ['false', false, '"false"', '"0"', 0]) {
         const parsed = parseAppMetadata(`{"url":"https://a.com","foss":true,"tags":"x","description":"d","uncertain":${raw}}`);
         assert.ok(parsed);
         assert.equal(parsed.uncertain, false, `expected uncertain false for ${raw}`);
     }
     const missing = parseAppMetadata('{"url":"https://a.com","foss":false,"tags":"x","description":"d"}');
     assert.ok(missing);
-    assert.equal(missing.uncertain, false);
+    assert.equal(missing.uncertain, true);
 });
 
 test('isMetadataComplete validates url, tags and description', () => {
@@ -320,6 +331,8 @@ test('buildPrompt includes non-empty app hints', () => {
         website: 'https://x.be',
     };
     const prompt = buildPrompt('Xapp', null, buildHintsContext(hints));
+    assert.ok(prompt.includes('<<<HINTS'));
+    assert.ok(prompt.includes('HINTS>>>'));
     assert.ok(prompt.includes('Bundle ID: be.x.app'));
     assert.ok(prompt.includes('Version: 1.0'));
     assert.ok(prompt.includes('Website: https://x.be'));
@@ -366,4 +379,37 @@ test('applyVerifiedUrl enforces website, github fallback, and empty policy', () 
     assert.equal(llmUnsure.uncertain, true);
 
     assert.equal(baseMeta.url, 'https://invented.app');
+});
+
+test('normalizeMetadata lowercases/dedupes/limits tags and trims fields', () => {
+    const normalized = normalizeMetadata({
+        tags: [' Dev ', 'dev', 'TOOLS', '', 'a', 'b', 'c', 'd'],
+        url: '  https://a.com  ',
+        foss: true,
+        description: '  ' + 'x'.repeat(450) + '  ',
+        uncertain: false,
+    });
+    assert.deepEqual(normalized.tags, ['dev', 'tools', 'a', 'b', 'c']);
+    assert.equal(normalized.url, 'https://a.com');
+    assert.equal(normalized.description.length, 400);
+    assert.equal(normalized.description.startsWith('x'), true);
+    assert.equal(normalized.foss, true);
+    assert.equal(normalized.uncertain, false);
+});
+
+test('decideMetadataOutcome routes auto, queue and queue-failed', () => {
+    const complete = {
+        tags: ['dev'],
+        url: 'https://a.com',
+        foss: false,
+        description: 'd',
+        uncertain: false,
+    };
+    assert.equal(decideMetadataOutcome(complete, true, false), 'auto');
+    assert.equal(decideMetadataOutcome(complete, true, true), 'queue');
+    assert.equal(decideMetadataOutcome(complete, false, false), 'queue');
+    assert.equal(decideMetadataOutcome(null, true, false), 'queue-failed');
+    assert.equal(decideMetadataOutcome(null, false, false), 'queue');
+    assert.equal(decideMetadataOutcome({ ...complete, uncertain: true }, true, false), 'queue');
+    assert.equal(decideMetadataOutcome({ ...complete, url: '' }, true, false), 'queue');
 });

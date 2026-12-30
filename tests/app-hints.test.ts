@@ -570,3 +570,12 @@ test('extractCanonicalUrl reads the canonical link and ignores missing or relati
     assert.equal(extractCanonicalUrl('<head><link rel="canonical" href="/relative"></head>'), '');
     assert.equal(extractCanonicalUrl('<head></head>'), '');
 });
+
+test('buildHintsContext truncates long hint lines to 200 chars', () => {
+    const hints = {
+        ...emptyHints(),
+        storeDescription: 'x'.repeat(500),
+    };
+    const context = buildHintsContext(hints);
+    assert.equal(context.length <= 200, true);
+});

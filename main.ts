@@ -6,15 +6,15 @@ import {
     DEFAULT_MODELS,
     PROVIDERS,
     Provider,
+    decideMetadataOutcome,
     defaultSettings,
     mergeSettings,
-    needsReview,
 } from './llm-providers';
 import { AppScanner, Application } from './app-scanner';
 import { BatchReviewModal, QuitDuringSyncModal } from './modals';
 import type { BatchReviewItem } from './modals';
 import { AppHints, emptyHints } from './app-hints';
-import { collectAppHints } from './app-enricher';
+import { clearHintsCache, collectAppHints } from './app-enricher';
 import { buildNoteContent } from './note-content';
 import { formatSyncStatus, formatSyncSummary, shouldBlockQuit } from './sync-status';
 import { isNoteInFolder } from './path-utils';
@@ -30,6 +30,7 @@ export default class AppInventoryPlugin extends Plugin {
     private electronRemote: any = null;
     private originalAppMenu: any = null;
     private lastNoteError = '';
+    private cancelRequested = false;
     private statusBarEl: HTMLElement;
     private statusHideTimeout: number | null = null;
 
@@ -48,6 +49,21 @@ export default class AppInventoryPlugin extends Plugin {
             name: 'Sync installed applications',
             callback: async () => {
                 await this.syncApplications();
+            }
+        });
+
+        this.addCommand({
+            id: 'cancel-sync',
+            name: 'Cancel application sync',
+            checkCallback: (checking: boolean) => {
+                if (!this.syncing) {
+                    return false;
+                }
+                if (!checking) {
+                    this.cancelRequested = true;
+                    this.showProgress('App inventory: cancelling…');
+                }
+                return true;
             }
         });
 
@@ -359,6 +375,7 @@ export default class AppInventoryPlugin extends Plugin {
     }
 
     onunload() {
+        this.cancelRequested = true;
         this.stopAutoSync();
         this.hideProgress();
         this.restoreQuitMenu();
@@ -438,7 +455,9 @@ export default class AppInventoryPlugin extends Plugin {
 
         this.syncing = true;
         this.allowQuit = false;
+        this.cancelRequested = false;
         this.lastNoteError = '';
+        clearHintsCache();
         const notice = new Notice('Scanning applications...', 0);
         this.showProgress('App inventory: scanning…');
         
@@ -446,6 +465,8 @@ export default class AppInventoryPlugin extends Plugin {
         let skipped = 0;
         let pendingReview: BatchReviewItem[] = [];
         let loopError: any = null;
+        let consecutiveLlmFailures = 0;
+        let lastLlmError = '';
 
         try {
             await this.ensureFolder(this.settings.appsFolder);
@@ -462,6 +483,9 @@ export default class AppInventoryPlugin extends Plugin {
 
             try {
             for (const app of missing) {
+                if (this.cancelRequested) {
+                    break;
+                }
                 processed++;
                 const progress = formatSyncStatus(processed, missing.length, app.name);
                 notice.setMessage(progress);
@@ -469,27 +493,36 @@ export default class AppInventoryPlugin extends Plugin {
 
                 let hints: AppHints = emptyHints();
                 try {
-                    hints = await collectAppHints(app);
+                    hints = await collectAppHints(app, this.settings.githubToken);
                 } catch (error) {
                     console.error('Failed to collect app hints:', error);
                 }
 
-                if (!this.settings.useLLM) {
-                    pendingReview.push({
-                        app,
-                        metadata: {
+                let metadata: AppMetadata | null = null;
+                if (this.settings.useLLM) {
+                    if (consecutiveLlmFailures >= 3) {
+                        metadata = {
                             tags: [],
                             url: hints.website ?? '',
                             foss: false,
                             description: '',
-                            uncertain: false,
-                        },
-                    });
-                    continue;
+                            uncertain: true,
+                        };
+                    } else {
+                        metadata = await this.llmService.queryAppInfo(app.name, hints);
+                        if (metadata) {
+                            consecutiveLlmFailures = 0;
+                        } else {
+                            consecutiveLlmFailures++;
+                            if (this.llmService.lastError) {
+                                lastLlmError = this.llmService.lastError;
+                            }
+                        }
+                    }
                 }
 
-                let metadata = await this.llmService.queryAppInfo(app.name, hints);
-                if (metadata && !this.settings.reviewBeforeSaving && !needsReview(metadata)) {
+                const outcome = decideMetadataOutcome(metadata, this.settings.useLLM, this.settings.reviewBeforeSaving);
+                if (outcome === 'auto' && metadata) {
                     try {
                         if (await this.createAppNote(app, metadata)) {
                             added++;
@@ -569,7 +602,12 @@ export default class AppInventoryPlugin extends Plugin {
             if (this.lastNoteError) {
                 errorParts.push(this.lastNoteError);
             }
-            if (errorParts.length > 0) {
+            if (lastLlmError) {
+                errorParts.push(lastLlmError);
+            }
+            if (this.cancelRequested) {
+                new Notice(`Sync cancelled! Added: ${added}, Skipped: ${skipped}`, 5000);
+            } else if (errorParts.length > 0) {
                 new Notice(`Sync finished with errors: Added: ${added}, Skipped: ${skipped} (${errorParts.join('; ')})`, 7000);
             } else {
                 new Notice(`Sync complete! Added: ${added}, Skipped: ${skipped}`, 5000);
@@ -864,6 +902,20 @@ class AppInventorySettingTab extends PluginSettingTab {
                         await this.plugin.saveSettings();
                     }));
         }
+
+        new Setting(containerEl)
+            .setName('GitHub token (optional, raises search rate limit)')
+            .setDesc('Personal access token sent to GitHub search during hint collection; stored in the plugin settings')
+            .addText(text => {
+                text.inputEl.type = 'password';
+                text
+                    .setPlaceholder('ghp_...')
+                    .setValue(this.plugin.settings.githubToken ?? '')
+                    .onChange(async (value) => {
+                        this.plugin.settings.githubToken = value;
+                        await this.plugin.saveSettings();
+                    });
+            });
 
         new Setting(containerEl)
             .setName('Review before saving')

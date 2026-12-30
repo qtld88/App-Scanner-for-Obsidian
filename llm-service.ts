@@ -8,6 +8,7 @@ import {
     applyVerifiedUrl,
     buildPrompt,
     extractLLMText,
+    normalizeMetadata,
     parseAppMetadata,
 } from './llm-providers';
 import { AppHints, buildHintsContext, emptyHints, parseItunesLookup } from './app-hints';
@@ -25,11 +26,40 @@ export interface LLMServiceConfig {
     ollamaUrl: string;
 }
 
+const PROVIDER_NAMES: Record<Provider, string> = {
+    ollama: 'Ollama',
+    opencode: 'OpenCode Zen',
+    'opencode-go': 'OpenCode Go',
+    gemini: 'Gemini',
+    claude: 'Claude',
+    openai: 'OpenAI',
+};
+
+function sleep(ms: number): Promise<void> {
+    return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function retryAfterMs(headers: Record<string, string>, fallbackMs: number): number {
+    if (!headers) {
+        return fallbackMs;
+    }
+    const key = Object.keys(headers).find(name => name.toLowerCase() === 'retry-after');
+    if (!key) {
+        return fallbackMs;
+    }
+    const seconds = parseInt(String(headers[key]), 10);
+    if (!Number.isFinite(seconds) || seconds < 0) {
+        return fallbackMs;
+    }
+    return Math.min(seconds, 5) * 1000;
+}
+
 export class LLMService {
     private provider: Provider;
     private apiKeys: Record<string, string>;
     private models: Record<string, string>;
     private ollamaUrl: string;
+    lastError = '';
 
     constructor(cfg: LLMServiceConfig) {
         this.provider = cfg.provider;
@@ -70,32 +100,75 @@ export class LLMService {
         ];
 
         for (const domain of domains) {
-            try {
-                const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 3000);
-
-                const response = await fetch(domain, {
-                    method: 'HEAD',
-                    signal: controller.signal,
-                });
-
-                clearTimeout(timeoutId);
-
-                if (response.ok) {
-                    return domain;
-                }
-            } catch {
-                continue;
+            if (await this.headOk(domain)) {
+                return domain;
             }
         }
         return null;
     }
 
+    private async headOk(url: string): Promise<boolean> {
+        const request = requestUrl({ url, method: 'HEAD', throw: false })
+            .then(response => response.status >= 200 && response.status < 300)
+            .catch(() => false);
+        let timeoutId: ReturnType<typeof setTimeout> | undefined;
+        const timeout = new Promise<boolean>(resolve => {
+            timeoutId = setTimeout(() => resolve(false), 3000);
+        });
+        const result = await Promise.race([request, timeout]);
+        if (timeoutId !== undefined) {
+            clearTimeout(timeoutId);
+        }
+        return result;
+    }
+
+    private async postLLM(req: { url: string; method: string; headers: Record<string, string>; body: string }, provider: Provider): Promise<{ ok: boolean; json?: any; error?: string }> {
+        const label = PROVIDER_NAMES[provider];
+        let attempt = 0;
+        while (true) {
+            try {
+                const response = await requestUrl({
+                    url: req.url,
+                    method: req.method,
+                    headers: req.headers,
+                    body: req.body,
+                    throw: false,
+                });
+                if (response.status < 400) {
+                    return { ok: true, json: response.json };
+                }
+                const excerpt = (response.text || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+                const error = `${label} HTTP ${response.status}: ${excerpt}`;
+                const retryable = response.status === 429 || response.status >= 500;
+                if (retryable && attempt < 2) {
+                    const fallback = attempt === 0 ? 1000 : 2000;
+                    await sleep(retryAfterMs(response.headers, fallback));
+                    attempt++;
+                    continue;
+                }
+                console.error(error);
+                return { ok: false, error };
+            } catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                if (attempt < 2) {
+                    await sleep(attempt === 0 ? 1000 : 2000);
+                    attempt++;
+                    continue;
+                }
+                const formatted = `${label} network error: ${message}`;
+                console.error(formatted);
+                return { ok: false, error: formatted };
+            }
+        }
+    }
+
     async queryAppInfo(appName: string, hints?: AppHints): Promise<AppMetadata | null> {
         const provider = this.provider;
         const apiKey = this.apiKeys[provider] ?? '';
+        this.lastError = '';
 
         if (provider !== 'ollama' && apiKey.length === 0) {
+            this.lastError = `Missing API key for ${provider}`;
             new Notice(`Application Inventory: missing API key for ${provider}`);
             return null;
         }
@@ -117,8 +190,9 @@ export class LLMService {
                     const lookup = await requestUrl({
                         url: `https://itunes.apple.com/lookup?bundleId=${encodeURIComponent(effective.bundleId)}&entity=macSoftware`,
                         method: 'GET',
+                        throw: false,
                     });
-                    const info = parseItunesLookup(lookup.json);
+                    const info = lookup.status < 400 ? parseItunesLookup(lookup.json) : null;
                     if (info) {
                         if (info.sellerUrl || info.trackViewUrl) {
                             effective.website = info.sellerUrl || info.trackViewUrl;
@@ -162,23 +236,27 @@ export class LLMService {
                 ollamaUrl: this.ollamaUrl,
             });
 
-            const response = await requestUrl({
-                url: req.url,
-                method: req.method,
-                headers: req.headers,
-                body: req.body,
-            });
+            const result = await this.postLLM(req, provider);
+            if (!result.ok) {
+                this.lastError = result.error || 'Unknown LLM error';
+                return null;
+            }
 
-            const text = extractLLMText(provider, response.json);
+            const text = extractLLMText(provider, result.json);
             if (text === null) {
+                this.lastError = `${PROVIDER_NAMES[provider]} returned no text`;
+                console.error(this.lastError);
                 return null;
             }
             const metadata = parseAppMetadata(text);
-            if (metadata) {
-                return applyVerifiedUrl(metadata, effective);
+            if (!metadata) {
+                this.lastError = `${PROVIDER_NAMES[provider]} returned invalid JSON`;
+                console.error(this.lastError);
+                return null;
             }
-            return metadata;
+            return applyVerifiedUrl(normalizeMetadata(metadata), effective);
         } catch (error) {
+            this.lastError = error instanceof Error ? error.message : String(error);
             console.error(`LLM query failed (${provider}):`, error);
             return null;
         }

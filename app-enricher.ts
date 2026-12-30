@@ -22,8 +22,14 @@ import {
 const execFileAsync = promisify(execFile);
 
 const hintsCache = new Map<string, AppHints>();
+const pageCache = new Map<string, string | null>();
 let lastGithubCall = 0;
 let githubQueue: Promise<unknown> = Promise.resolve();
+
+export function clearHintsCache(): void {
+    hintsCache.clear();
+    pageCache.clear();
+}
 
 function hostOf(url: string): string {
     try {
@@ -34,6 +40,9 @@ function hostOf(url: string): string {
 }
 
 async function fetchPage(url: string, timeoutMs: number): Promise<string | null> {
+    if (pageCache.has(url)) {
+        return pageCache.get(url) ?? null;
+    }
     const request = requestUrl({ url, method: 'GET', throw: false })
         .then(response => response.status === 200 ? (response.text ?? '') : null)
         .catch(() => null);
@@ -45,6 +54,7 @@ async function fetchPage(url: string, timeoutMs: number): Promise<string | null>
     if (timeoutId !== undefined) {
         clearTimeout(timeoutId);
     }
+    pageCache.set(url, result);
     return result;
 }
 
@@ -202,19 +212,34 @@ function runGithubSerialized<T>(task: () => Promise<T>): Promise<T> {
     return run;
 }
 
-async function searchGithub(searchUrl: string): Promise<{ ok: boolean; items: any[] }> {
+async function searchGithub(searchUrl: string, githubToken: string): Promise<{ ok: boolean; items: any[] }> {
     return runGithubSerialized(async () => {
         await throttleGithub();
+        const headers: Record<string, string> = { Accept: 'application/vnd.github+json' };
+        if (githubToken && githubToken.trim()) {
+            headers.Authorization = `Bearer ${githubToken.trim()}`;
+        }
         try {
-            const response = await fetch(searchUrl, {
-                headers: { Accept: 'application/vnd.github+json' },
+            const request = requestUrl({ url: searchUrl, method: 'GET', headers, throw: false })
+                .then(response => ({
+                    status: response.status,
+                    json: response.status >= 200 && response.status < 300 ? response.json : null,
+                }))
+                .catch(() => ({ status: 0, json: null }));
+            let timeoutId: ReturnType<typeof setTimeout> | undefined;
+            const timeout = new Promise<{ status: number; json: any }>(resolve => {
+                timeoutId = setTimeout(() => resolve({ status: 0, json: null }), 3000);
             });
-            if (!response.ok) {
-                console.error(`GitHub search failed: HTTP ${response.status}`);
+            const result = await Promise.race([request, timeout]);
+            if (timeoutId !== undefined) {
+                clearTimeout(timeoutId);
+            }
+            if (result.status < 200 || result.status >= 300) {
+                console.error(`GitHub search failed: HTTP ${result.status}`);
                 return { ok: false, items: [] };
             }
-            const json = await response.json();
-            return { ok: true, items: Array.isArray(json?.items) ? json.items : [] };
+            const items = Array.isArray(result.json?.items) ? result.json.items : [];
+            return { ok: true, items };
         } catch (error) {
             console.error('GitHub search failed:', error);
             return { ok: false, items: [] };
@@ -226,7 +251,7 @@ function outputOf(error: any): string {
     return `${error?.stdout ?? ''}\n${error?.stderr ?? ''}`;
 }
 
-export async function collectAppHints(app: { name: string; path: string }): Promise<AppHints> {
+export async function collectAppHints(app: { name: string; path: string }, githubToken = ''): Promise<AppHints> {
     const cached = hintsCache.get(app.path);
     if (cached) {
         return { ...cached };
@@ -288,23 +313,24 @@ export async function collectAppHints(app: { name: string; path: string }): Prom
 
     const domain = website ? hostOf(website) : hostOf(domainCandidatesFromBundleId(hints.bundleId)[0] ?? '');
 
-    const query = encodeURIComponent(`"${app.name}" in:name fork:false`);
-    const searchUrl = `https://api.github.com/search/repositories?q=${query}&per_page=10`;
-    const search = await searchGithub(searchUrl);
-    let githubSucceeded = search.ok;
+    let githubSucceeded = true;
+    if (!website) {
+        const query = encodeURIComponent(`"${app.name}" in:name fork:false`);
+        const searchUrl = `https://api.github.com/search/repositories?q=${query}&per_page=10`;
+        const search = await searchGithub(searchUrl, githubToken);
+        githubSucceeded = search.ok;
 
-    if (search.ok && search.items.length > 0) {
-        const picked = pickGithubRepo(search.items, {
-            appName: app.name,
-            bundleId: hints.bundleId,
-            domain: domain || null,
-            signer: hints.signer,
-            copyright: hints.copyright,
-        });
-        if (!picked.ambiguous && picked.githubUrl) {
-            hints.githubUrl = picked.githubUrl;
-            hints.githubDescription = picked.description;
-            if (!website) {
+        if (search.ok && search.items.length > 0) {
+            const picked = pickGithubRepo(search.items, {
+                appName: app.name,
+                bundleId: hints.bundleId,
+                domain: domain || null,
+                signer: hints.signer,
+                copyright: hints.copyright,
+            });
+            if (!picked.ambiguous && picked.githubUrl) {
+                hints.githubUrl = picked.githubUrl;
+                hints.githubDescription = picked.description;
                 if (picked.homepage) {
                     website = /^https?:\/\//i.test(picked.homepage)
                         ? picked.homepage
@@ -312,9 +338,9 @@ export async function collectAppHints(app: { name: string; path: string }): Prom
                 } else {
                     website = picked.githubUrl;
                 }
+            } else if (picked.ambiguous && !hints.githubUrl) {
+                hints.ambiguous = true;
             }
-        } else if (picked.ambiguous && !hints.githubUrl) {
-            hints.ambiguous = true;
         }
     }
 

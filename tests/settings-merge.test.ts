@@ -108,3 +108,10 @@ test('mergeSettings defaults empty applicationsPath to /Applications', () => {
     assert.equal(mergeSettings(defaultSettings(), { applicationsPath: '' }).applicationsPath, '/Applications');
     assert.equal(mergeSettings(defaultSettings(), { applicationsPath: '/Volumes/Apps' }).applicationsPath, '/Volumes/Apps');
 });
+
+test('mergeSettings preserves githubToken with empty default', () => {
+    assert.equal(defaultSettings().githubToken, '');
+    assert.equal(mergeSettings(defaultSettings(), { githubToken: 'ghp_abc' }).githubToken, 'ghp_abc');
+    assert.equal(mergeSettings(defaultSettings(), {}).githubToken, '');
+    assert.equal(mergeSettings(defaultSettings(), { githubToken: null }).githubToken, '');
+});
