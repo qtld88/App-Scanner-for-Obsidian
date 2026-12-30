@@ -15,12 +15,16 @@ import { AppMetadataModal, RetryModal } from './modals';
 import { AppHints, emptyHints } from './app-hints';
 import { collectAppHints } from './app-enricher';
 import { buildNoteContent } from './note-content';
+import { formatSyncStatus, formatSyncSummary } from './sync-status';
 
 export default class AppInventoryPlugin extends Plugin {
     settings: AppInventorySettings;
     private llmService: LLMService;
     private appScanner: AppScanner;
     private syncIntervalId: number | null = null;
+    private syncing = false;
+    private statusBarEl: HTMLElement;
+    private statusHideTimeout: number | null = null;
 
     async onload() {
         await this.loadSettings();
@@ -42,6 +46,22 @@ export default class AppInventoryPlugin extends Plugin {
 
         this.addSettingTab(new AppInventorySettingTab(this.app, this));
 
+        this.statusBarEl = this.addStatusBarItem();
+        this.statusBarEl.style.display = 'none';
+        this.statusBarEl.addClass('mod-clickable');
+        this.statusBarEl.addEventListener('click', () => {
+            try {
+                const setting = (this.app as any).setting;
+                if (!setting) {
+                    return;
+                }
+                setting.open();
+                setting.openTabById('app-inventory');
+            } catch (error) {
+                console.error('Failed to open plugin settings:', error);
+            }
+        });
+
         if (this.settings.autoSync) {
             this.startAutoSync();
         }
@@ -49,6 +69,39 @@ export default class AppInventoryPlugin extends Plugin {
 
     onunload() {
         this.stopAutoSync();
+        this.hideProgress();
+    }
+
+    private showProgress(text: string): void {
+        if (!this.statusBarEl) {
+            return;
+        }
+        if (this.statusHideTimeout !== null) {
+            window.clearTimeout(this.statusHideTimeout);
+            this.statusHideTimeout = null;
+        }
+        this.statusBarEl.textContent = text;
+        this.statusBarEl.style.display = '';
+    }
+
+    private hideProgress(): void {
+        if (this.statusHideTimeout !== null) {
+            window.clearTimeout(this.statusHideTimeout);
+            this.statusHideTimeout = null;
+        }
+        if (!this.statusBarEl) {
+            return;
+        }
+        this.statusBarEl.textContent = '';
+        this.statusBarEl.style.display = 'none';
+    }
+
+    private showSummary(text: string): void {
+        this.showProgress(text);
+        this.statusHideTimeout = window.setTimeout(() => {
+            this.statusHideTimeout = null;
+            this.hideProgress();
+        }, 6000);
     }
 
     startAutoSync() {
@@ -67,6 +120,11 @@ export default class AppInventoryPlugin extends Plugin {
     }
 
     async syncApplications() {
+        if (this.syncing) {
+            new Notice('Sync already running');
+            return;
+        }
+
         const provider = this.settings.provider;
         if (
             this.settings.useLLM &&
@@ -77,22 +135,29 @@ export default class AppInventoryPlugin extends Plugin {
             return;
         }
 
+        this.syncing = true;
         const notice = new Notice('Scanning applications...', 0);
+        this.showProgress('App inventory: scanning…');
         
         try {
             const installedApps = await this.appScanner.scanApplications();
             const existingNotes = await this.getExistingAppNotes();
             
             notice.setMessage(`Found ${installedApps.length} applications`);
+            this.showProgress(`App inventory: found ${installedApps.length} applications`);
 
             const missing = await this.findMissingApps(installedApps, existingNotes);
             const orphaned = await this.findOrphanedNotes(installedApps, existingNotes);
 
             let added = 0;
             let skipped = 0;
+            let processed = 0;
 
             for (const app of missing) {
-                notice.setMessage(`Processing: ${app.name} (${added + skipped + 1}/${missing.length})`);
+                processed++;
+                const progress = formatSyncStatus(processed, missing.length, app.name);
+                notice.setMessage(progress);
+                this.showProgress(progress);
                 
                 const result = await this.processNewApp(app);
                 if (result) {
@@ -109,10 +174,14 @@ export default class AppInventoryPlugin extends Plugin {
 
             notice.hide();
             new Notice(`Sync complete! Added: ${added}, Skipped: ${skipped}`, 5000);
+            this.showSummary(formatSyncSummary(added, skipped));
         } catch (error) {
             notice.hide();
             new Notice(`Sync failed: ${error.message}`, 5000);
             console.error('Sync error:', error);
+            this.showSummary('App inventory: sync failed');
+        } finally {
+            this.syncing = false;
         }
     }
 

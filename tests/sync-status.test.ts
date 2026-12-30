@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { formatSyncStatus, formatSyncSummary } from '../sync-status.ts';
+
+test('formatSyncStatus shows app name and processed counter', () => {
+    assert.equal(
+        formatSyncStatus(1, 5, 'WhatCable'),
+        'App inventory: syncing WhatCable (1/5)',
+    );
+    assert.equal(
+        formatSyncStatus(3, 3, 'Safari'),
+        'App inventory: syncing Safari (3/3)',
+    );
+});
+
+test('formatSyncSummary shows added and skipped counts', () => {
+    assert.equal(
+        formatSyncSummary(4, 2),
+        'App inventory: +4 added, 2 skipped',
+    );
+    assert.equal(
+        formatSyncSummary(0, 0),
+        'App inventory: +0 added, 0 skipped',
+    );
+});

@@ -19,6 +19,7 @@ Plugin id: `app-inventory`
 - 🚫 **Blacklist Support**: Filter out unwanted applications (e.g., uninstallers)
 - ✏️ **Manual Override**: Review and edit AI suggestions before saving
 - 🔄 **Orphan Detection**: Identifies notes for uninstalled applications
+- 📊 **Live progress in the status bar**: Sync progress and the final summary stay visible in the main window even when the settings tab is closed; click the status bar item to reopen plugin settings
 
 ## Requirements
 
