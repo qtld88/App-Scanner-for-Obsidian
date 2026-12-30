@@ -1,9 +1,10 @@
 import { App, TFile, normalizePath } from 'obsidian';
-import { exec } from 'child_process';
+import { execFile } from 'child_process';
 import { promisify } from 'util';
 import * as path from 'path';
+import * as fs from 'fs';
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 export interface Application {
     name: string;
@@ -29,11 +30,48 @@ export class AppScanner {
         );
     }
 
+    private async ensureFolder(folder: string): Promise<void> {
+        const normalized = normalizePath(folder);
+        if (!normalized) {
+            return;
+        }
+        const adapter = this.app.vault.adapter;
+        const parts = normalized.split('/').filter(Boolean);
+        let current = '';
+        for (const part of parts) {
+            current = current ? `${current}/${part}` : part;
+            if (await adapter.exists(current)) {
+                continue;
+            }
+            try {
+                await adapter.mkdir(current);
+            } catch (error) {
+                if (!(await adapter.exists(current))) {
+                    throw error;
+                }
+            }
+        }
+    }
+
     async scanApplications(): Promise<Application[]> {
         try {
-            const { stdout } = await execAsync(
-                `find "${this.applicationsPath}" -maxdepth 2 \\( -type d -o -type l \\) -name "*.app" ! -path "*/Utilities/*" 2>/dev/null`
-            );
+            const { stdout } = await execFileAsync('find', [
+                this.applicationsPath,
+                '-maxdepth',
+                '2',
+                '(',
+                '-type',
+                'd',
+                '-o',
+                '-type',
+                'l',
+                ')',
+                '-name',
+                '*.app',
+                '!',
+                '-path',
+                '*/Utilities/*',
+            ]);
 
             const apps: Application[] = [];
             const lines = stdout.trim().split('\n').filter(Boolean);
@@ -46,8 +84,8 @@ export class AppScanner {
                 }
 
                 try {
-                    const { stdout: typeCheck } = await execAsync(`test -L "${appPath}" && echo "link" || echo "dir"`);
-                    const isSymlink = typeCheck.trim() === 'link';
+                    const stats = await fs.promises.lstat(appPath);
+                    const isSymlink = stats.isSymbolicLink();
 
                     apps.push({
                         name: appName,
@@ -71,16 +109,10 @@ export class AppScanner {
         const iconFile = `${cleanName}_icon.png`;
         const iconPath = normalizePath(`${iconFolder}/${iconFile}`);
 
-        // Ensure icon folder exists in vault
+        // Ensure icon folder exists in vault (recursive)
         const adapter = this.app.vault.adapter;
-        const iconFolderPath = normalizePath(iconFolder);
-        
         try {
-            await adapter.exists(iconFolderPath).then(exists => {
-                if (!exists) {
-                    return adapter.mkdir(iconFolderPath);
-                }
-            });
+            await this.ensureFolder(iconFolder);
         } catch (error) {
             console.error('Failed to create icon folder:', error);
             return null;
@@ -91,31 +123,43 @@ export class AppScanner {
 
         try {
             // Try to find .icns file
-            const { stdout: icnsFile } = await execAsync(
-                `find "${appPath}/Contents/Resources" -name "*.icns" 2>/dev/null | head -1`
-            );
+            const { stdout: icnsOut } = await execFileAsync('find', [
+                `${appPath}/Contents/Resources`,
+                '-name',
+                '*.icns',
+            ]);
+            const icnsFile = icnsOut.split('\n').map(line => line.trim()).filter(Boolean)[0] || '';
 
-            if (icnsFile.trim()) {
-                await execAsync(
-                    `sips -s format png "${icnsFile.trim()}" --out "${fullIconPath}" >/dev/null 2>&1`
-                );
+            if (icnsFile) {
+                await execFileAsync('sips', ['-s', 'format', 'png', icnsFile, '--out', fullIconPath]);
                 return iconFile;
             }
 
             // Try to find .png file
-            const { stdout: pngFile } = await execAsync(
-                `find "${appPath}/Contents/Resources" -name "*.png" 2>/dev/null | head -1`
-            );
+            const { stdout: pngOut } = await execFileAsync('find', [
+                `${appPath}/Contents/Resources`,
+                '-name',
+                '*.png',
+            ]);
+            const pngFile = pngOut.split('\n').map(line => line.trim()).filter(Boolean)[0] || '';
 
-            if (pngFile.trim()) {
-                await execAsync(`cp "${pngFile.trim()}" "${fullIconPath}"`);
+            if (pngFile) {
+                await execFileAsync('cp', [pngFile, fullIconPath]);
                 return iconFile;
             }
 
             // Fallback to generic icon
-            await execAsync(
-                `sips -s format png -z 256 256 /System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericApplicationIcon.icns --out "${fullIconPath}" >/dev/null 2>&1`
-            );
+            await execFileAsync('sips', [
+                '-s',
+                'format',
+                'png',
+                '-z',
+                '256',
+                '256',
+                '/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericApplicationIcon.icns',
+                '--out',
+                fullIconPath,
+            ]);
             return iconFile;
         } catch (error) {
             console.error(`Failed to extract icon for ${appName}:`, error);

@@ -136,7 +136,6 @@ export class LLMService {
                 const found = await searchWebsite(appName, effective.signer);
                 if (found) {
                     effective.website = found;
-                    effective.webSearchUsed = true;
                 }
             }
 

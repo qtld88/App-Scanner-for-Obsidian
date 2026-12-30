@@ -173,6 +173,7 @@ node --test 'tests/**/*.test.ts'
 ├── app-enricher.ts      # plutil, codesign, feed and GitHub lookups
 ├── note-content.ts      # Pure note frontmatter builder
 ├── review-batch.ts      # Pure batch review helpers (decisions, URL normalization)
+├── path-utils.ts        # Pure folder matching helper
 ├── app-scanner.ts       # Application scanning logic
 ├── modals.ts            # UI modals for user input
 ├── manifest.json        # Plugin metadata

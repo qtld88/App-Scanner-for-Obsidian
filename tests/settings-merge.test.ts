@@ -102,3 +102,9 @@ test('mergeSettings keeps reviewBeforeSaving only when true', () => {
     assert.equal(mergeSettings(defaultSettings(), {}).reviewBeforeSaving, false);
     assert.equal(mergeSettings(defaultSettings(), { reviewBeforeSaving: 'true' }).reviewBeforeSaving, false);
 });
+
+test('mergeSettings defaults empty applicationsPath to /Applications', () => {
+    assert.equal(defaultSettings().applicationsPath, '/Applications');
+    assert.equal(mergeSettings(defaultSettings(), { applicationsPath: '' }).applicationsPath, '/Applications');
+    assert.equal(mergeSettings(defaultSettings(), { applicationsPath: '/Volumes/Apps' }).applicationsPath, '/Volumes/Apps');
+});

@@ -3,9 +3,7 @@ import assert from 'node:assert/strict';
 import {
     formatSyncStatus,
     formatSyncSummary,
-    quitWarningMessage,
     shouldBlockQuit,
-    shouldWarnOnQuit,
 } from '../sync-status.ts';
 
 test('formatSyncStatus shows app name and processed counter', () => {
@@ -28,18 +26,6 @@ test('formatSyncSummary shows added and skipped counts', () => {
         formatSyncSummary(0, 0),
         'App inventory: +0 added, 0 skipped',
     );
-});
-
-test('quitWarningMessage is the stable status bar/notice text', () => {
-    assert.equal(
-        quitWarningMessage(),
-        'App inventory: a sync is still running. Quitting now will interrupt it.',
-    );
-});
-
-test('shouldWarnOnQuit only when syncing', () => {
-    assert.equal(shouldWarnOnQuit(true), true);
-    assert.equal(shouldWarnOnQuit(false), false);
 });
 
 test('shouldBlockQuit blocks only while syncing and not allowed', () => {

@@ -17,6 +17,7 @@ import { AppHints, emptyHints } from './app-hints';
 import { collectAppHints } from './app-enricher';
 import { buildNoteContent } from './note-content';
 import { formatSyncStatus, formatSyncSummary, shouldBlockQuit } from './sync-status';
+import { isNoteInFolder } from './path-utils';
 
 export default class AppInventoryPlugin extends Plugin {
     settings: AppInventorySettings;
@@ -27,8 +28,8 @@ export default class AppInventoryPlugin extends Plugin {
     private allowQuit = false;
     private quitModalOpen = false;
     private electronRemote: any = null;
-    private beforeQuitHandler: ((event: any) => void) | null = null;
     private originalAppMenu: any = null;
+    private lastNoteError = '';
     private statusBarEl: HTMLElement;
     private statusHideTimeout: number | null = null;
 
@@ -69,13 +70,11 @@ export default class AppInventoryPlugin extends Plugin {
         });
 
         this.registerDomEvent(window, 'beforeunload', (event: BeforeUnloadEvent) => {
-            this.quitLog(`beforeunload fired syncing=${this.syncing} allowQuit=${this.allowQuit}`);
             if (!shouldBlockQuit(this.syncing, this.allowQuit)) {
                 return;
             }
             event.preventDefault();
             event.returnValue = 'Sync in progress';
-            this.quitLog('open beforeunload');
             this.openQuitModal();
         });
 
@@ -88,7 +87,6 @@ export default class AppInventoryPlugin extends Plugin {
             ) {
                 event.preventDefault();
                 event.stopPropagation();
-                this.quitLog('keydown Cmd+Q');
                 this.openQuitModal();
             }
         }, true);
@@ -100,36 +98,18 @@ export default class AppInventoryPlugin extends Plugin {
         }
     }
 
-    private quitLog(message: string): void {
-        try {
-            const nodeRequire: any = (window as any).require || (globalThis as any).require;
-            if (typeof nodeRequire !== 'function') {
-                return;
-            }
-            const fs = nodeRequire('fs');
-            fs.appendFileSync(
-                '/private/var/folders/8s/29p7kl811tbdpxpzy22mr9h00000gn/T/opencode/app-inventory-quit.log',
-                `${new Date().toISOString()} ${message}\n`
-            );
-        } catch {
-            // diagnostics must never throw
-        }
-    }
-
     private openQuitModal(): void {
         if (this.quitModalOpen) {
             return;
         }
         this.quitModalOpen = true;
-        this.quitLog('modal open');
         new QuitDuringSyncModal(
             this.app,
             () => {
-                this.quitLog('keep syncing');
                 this.quitModalOpen = false;
+                this.allowQuit = false;
             },
             () => {
-                this.quitLog('quit anyway');
                 this.quitModalOpen = false;
                 this.allowQuit = true;
                 this.quitApplication();
@@ -211,7 +191,7 @@ export default class AppInventoryPlugin extends Plugin {
                     template.push(entry);
                 }
             } catch (error) {
-                this.quitLog(`menu item skipped: ${error instanceof Error ? error.message : String(error)}`);
+                console.error('Menu item skipped:', error);
             }
         }
         return template;
@@ -291,28 +271,16 @@ export default class AppInventoryPlugin extends Plugin {
         try {
             const appMenu = remote.Menu?.getApplicationMenu?.();
             if (!appMenu) {
-                this.quitLog('menu found n');
+                console.warn('Quit menu unavailable; quit is blocked by beforeunload only.');
                 return;
             }
             const topItems: any[] = appMenu.items;
             if (!Array.isArray(topItems)) {
-                this.quitLog('menu found n');
+                console.warn('Quit menu items unavailable; quit is blocked by beforeunload only.');
                 return;
-            }
-            this.quitLog(`menu found y top-level=${topItems.length}`);
-
-            const quitItem = this.findQuitMenuItem(appMenu);
-            if (quitItem) {
-                const role = this.readMenuItemProp(quitItem, 'role', '');
-                const label = this.readMenuItemProp(quitItem, 'label', '');
-                const accelerator = this.readMenuItemProp(quitItem, 'accelerator', '');
-                this.quitLog(`quit item role=${String(role)} label=${String(label)} accelerator=${String(accelerator)}`);
-            } else {
-                this.quitLog('quit item not found');
             }
 
             const quitHandler = () => {
-                this.quitLog(`menu quit click syncing=${this.syncing} allowQuit=${this.allowQuit}`);
                 if (shouldBlockQuit(this.syncing, this.allowQuit)) {
                     this.openQuitModal();
                     return;
@@ -322,12 +290,15 @@ export default class AppInventoryPlugin extends Plugin {
 
             const state = { rebuiltQuit: false };
             const template = this.buildMenuTemplate(topItems, quitHandler, state);
+            if (!state.rebuiltQuit) {
+                console.warn('Quit menu item not found; quit is blocked by beforeunload only.');
+                return;
+            }
             const newMenu = remote.Menu.buildFromTemplate(template);
             remote.Menu.setApplicationMenu(newMenu);
             this.originalAppMenu = appMenu;
-            this.quitLog(`rebuild ok quit=${state.rebuiltQuit}`);
         } catch (error) {
-            this.quitLog(`rebuild failed ${error instanceof Error ? error.message : String(error)}`);
+            console.warn('Failed to rebuild quit menu; quit is blocked by beforeunload only.', error);
         }
     }
 
@@ -337,19 +308,16 @@ export default class AppInventoryPlugin extends Plugin {
         }
         try {
             this.electronRemote.Menu.setApplicationMenu(this.originalAppMenu);
-            this.quitLog('restore on unload');
         } catch (error) {
-            this.quitLog(`restore failed ${error instanceof Error ? error.message : String(error)}`);
+            console.error('Failed to restore application menu:', error);
         }
         this.originalAppMenu = null;
     }
 
     private setupElectronQuitGuard(): void {
-        this.quitLog('setup start');
         try {
             const nodeRequire: any = (window as any).require || (globalThis as any).require;
             if (typeof nodeRequire !== 'function') {
-                this.quitLog('remote found n');
                 return;
             }
             const electron = nodeRequire('electron');
@@ -362,26 +330,12 @@ export default class AppInventoryPlugin extends Plugin {
                 }
             }
             if (!remote) {
-                this.quitLog('remote found n');
                 return;
             }
-            this.quitLog('remote found y');
             this.electronRemote = remote;
             this.rebuildQuitMenu(remote);
-            if (remote.app?.on) {
-                // @electron/remote invokes renderer listeners asynchronously, so
-                // event.preventDefault() here arrives too late to block a quit.
-                // Keep it only to show the modal; blocking happens in the menu
-                // handler, the keydown capture and beforeunload.
-                this.beforeQuitHandler = () => {
-                    if (shouldBlockQuit(this.syncing, this.allowQuit)) {
-                        this.openQuitModal();
-                    }
-                };
-                remote.app.on('before-quit', this.beforeQuitHandler);
-            }
         } catch (error) {
-            this.quitLog(`setup failed ${error instanceof Error ? error.message : String(error)}`);
+            console.warn('Failed to set up quit guard; quit is blocked by beforeunload only.', error);
         }
     }
 
@@ -398,6 +352,7 @@ export default class AppInventoryPlugin extends Plugin {
             }
             window.close();
         } catch (error) {
+            this.allowQuit = false;
             console.error('Failed to quit application:', error);
             window.close();
         }
@@ -406,14 +361,6 @@ export default class AppInventoryPlugin extends Plugin {
     onunload() {
         this.stopAutoSync();
         this.hideProgress();
-        if (this.beforeQuitHandler && this.electronRemote?.app?.removeListener) {
-            try {
-                this.electronRemote.app.removeListener('before-quit', this.beforeQuitHandler);
-            } catch (error) {
-                console.error('Failed to remove before-quit guard:', error);
-            }
-        }
-        this.beforeQuitHandler = null;
         this.restoreQuitMenu();
     }
 
@@ -480,8 +427,18 @@ export default class AppInventoryPlugin extends Plugin {
             return;
         }
 
+        const appsFolder = (this.settings.appsFolder || '').trim();
+        if (!appsFolder) {
+            new Notice('Application Inventory: set the Apps folder in plugin settings first.');
+            return;
+        }
+        if (!(this.settings.iconsFolder || '').trim()) {
+            this.settings.iconsFolder = normalizePath(`${appsFolder}/_images`);
+        }
+
         this.syncing = true;
         this.allowQuit = false;
+        this.lastNoteError = '';
         const notice = new Notice('Scanning applications...', 0);
         this.showProgress('App inventory: scanning…');
         
@@ -491,6 +448,7 @@ export default class AppInventoryPlugin extends Plugin {
         let loopError: any = null;
 
         try {
+            await this.ensureFolder(this.settings.appsFolder);
             const installedApps = await this.appScanner.scanApplications();
             const existingNotes = await this.getExistingAppNotes();
             
@@ -604,9 +562,15 @@ export default class AppInventoryPlugin extends Plugin {
             }
 
             notice.hide();
+            const errorParts: string[] = [];
             if (loopError) {
-                const message = loopError?.message ?? String(loopError);
-                new Notice(`Sync finished with errors: Added: ${added}, Skipped: ${skipped} (${message})`, 7000);
+                errorParts.push(loopError?.message ?? String(loopError));
+            }
+            if (this.lastNoteError) {
+                errorParts.push(this.lastNoteError);
+            }
+            if (errorParts.length > 0) {
+                new Notice(`Sync finished with errors: Added: ${added}, Skipped: ${skipped} (${errorParts.join('; ')})`, 7000);
             } else {
                 new Notice(`Sync complete! Added: ${added}, Skipped: ${skipped}`, 5000);
             }
@@ -624,7 +588,7 @@ export default class AppInventoryPlugin extends Plugin {
     private async getExistingAppNotes(): Promise<TFile[]> {
         const folder = normalizePath(this.settings.appsFolder);
         const files = this.app.vault.getMarkdownFiles();
-        return files.filter(file => file.path.startsWith(folder));
+        return files.filter(file => isNoteInFolder(file.path, folder));
     }
 
     private async findMissingApps(
@@ -671,13 +635,42 @@ export default class AppInventoryPlugin extends Plugin {
     }
 
     private handleNoteError(app: Application, error: any): void {
+        const message = error?.message ?? String(error);
+        this.lastNoteError = message;
         console.error('Failed to create note:', error);
-        new Notice(`Failed to create note for ${app.name}: ${error.message}`);
+        new Notice(`Failed to create note for ${app.name}: ${message}`);
+    }
+
+    private async ensureFolder(folder: string): Promise<void> {
+        const normalized = normalizePath(folder);
+        if (!normalized) {
+            return;
+        }
+        const adapter = this.app.vault.adapter;
+        const parts = normalized.split('/').filter(Boolean);
+        let current = '';
+        for (const part of parts) {
+            current = current ? `${current}/${part}` : part;
+            if (await adapter.exists(current)) {
+                continue;
+            }
+            try {
+                await adapter.mkdir(current);
+            } catch (error) {
+                if (!(await adapter.exists(current))) {
+                    throw error;
+                }
+            }
+        }
     }
 
     private async createAppNote(app: Application, metadata: AppMetadata): Promise<boolean> {
+        const folder = (this.settings.appsFolder || '').trim();
+        if (!folder) {
+            throw new Error('Apps folder is not set in plugin settings');
+        }
         const cleanName = app.name.replace(/\s/g, '_').replace(/:/g, '');
-        const notePath = normalizePath(`${this.settings.appsFolder}/${cleanName}.md`);
+        const notePath = normalizePath(`${folder}/${cleanName}.md`);
 
         if (this.app.vault.getAbstractFileByPath(notePath)) {
             new Notice(`Note already exists: ${notePath}`);
@@ -693,6 +686,7 @@ export default class AppInventoryPlugin extends Plugin {
 
         const content = buildNoteContent(metadata, iconFile || '', cleanName);
 
+        await this.ensureFolder(folder);
         await this.app.vault.create(notePath, content);
         return true;
     }

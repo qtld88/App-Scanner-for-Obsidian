@@ -326,7 +326,7 @@ export function defaultSettings(): AppInventorySettings {
     return {
         appsFolder: '',
         iconsFolder: '',
-        applicationsPath: '',
+        applicationsPath: '/Applications',
         blacklist: ['uninstall'],
         useLLM: true,
         provider: 'ollama',
@@ -385,7 +385,9 @@ export function mergeSettings(defaults: AppInventorySettings, raw: unknown): App
     return {
         appsFolder: typeof data.appsFolder === 'string' ? data.appsFolder : defaults.appsFolder,
         iconsFolder: typeof data.iconsFolder === 'string' ? data.iconsFolder : defaults.iconsFolder,
-        applicationsPath: typeof data.applicationsPath === 'string' ? data.applicationsPath : defaults.applicationsPath,
+        applicationsPath: typeof data.applicationsPath === 'string' && data.applicationsPath.trim().length > 0
+            ? data.applicationsPath
+            : defaults.applicationsPath,
         blacklist,
         useLLM: typeof data.useLLM === 'boolean' ? data.useLLM : defaults.useLLM,
         provider: asProvider(data.provider, defaults.provider),

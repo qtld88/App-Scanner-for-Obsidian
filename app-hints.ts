@@ -12,7 +12,6 @@ export interface AppHints {
     githubDescription: string;
     ambiguous: boolean;
     storeDescription: string;
-    webSearchUsed: boolean;
     websiteTitle: string;
     websiteDescription: string;
 }
@@ -32,7 +31,6 @@ export function emptyHints(): AppHints {
         githubDescription: '',
         ambiguous: false,
         storeDescription: '',
-        webSearchUsed: false,
         websiteTitle: '',
         websiteDescription: '',
     };
