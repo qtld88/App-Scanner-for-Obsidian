@@ -4,6 +4,7 @@ import {
     buildHintsContext,
     domainCandidatesFromBundleId,
     emptyHints,
+    extractCanonicalUrl,
     extractPageSummary,
     githubFromFeedUrl,
     isLikelyAppWebsite,
@@ -94,6 +95,18 @@ test('githubFromFeedUrl maps github.io feeds and plain hosts', () => {
     });
     assert.deepEqual(githubFromFeedUrl('https://github.com/stonerl/Thaw/releases/latest'), {
         githubUrl: 'https://github.com/stonerl/Thaw',
+        website: '',
+    });
+    assert.deepEqual(githubFromFeedUrl('https://raw.githubusercontent.com/ubersicht/ubersicht/master/appcast.xml'), {
+        githubUrl: 'https://github.com/ubersicht/ubersicht',
+        website: '',
+    });
+    assert.equal(githubFromFeedUrl('https://raw.githubusercontent.com/only-one-segment'), null);
+    assert.equal(githubFromFeedUrl('https://cdn.jsdelivr.net/gh/owner/repo/appcast.xml'), null);
+
+    const rawUbersicht = githubFromFeedUrl('https://raw.githubusercontent.com/felixhageloh/uebersicht/master/feed.xml');
+    assert.deepEqual(rawUbersicht, {
+        githubUrl: 'https://github.com/felixhageloh/uebersicht',
         website: '',
     });
     assert.equal(githubFromFeedUrl('not a url'), null);
@@ -489,11 +502,34 @@ test('isLikelyAppWebsite rejects same-name ecommerce sites', () => {
     assert.equal(isLikelyAppWebsite(llamaApp, 'Llama'), true);
 });
 
-test('isLikelyAppWebsite requires at least two software signals when ecommerce words appear', () => {
+test('isLikelyAppWebsite rejects ecommerce pages even with software signals', () => {
     const mixed = `<html><head><title>Foo</title></head><body><p>Download</p><p>Add to cart</p><p>free shipping</p></body></html>`;
     assert.equal(isLikelyAppWebsite(mixed, 'Foo'), false);
     const mixedStrong = `<html><head><title>Foo</title></head><body><p>Download macOS software</p><p>Add to cart</p></body></html>`;
-    assert.equal(isLikelyAppWebsite(mixedStrong, 'Foo'), true);
+    assert.equal(isLikelyAppWebsite(mixedStrong, 'Foo'), false);
+});
+
+test('isLikelyAppWebsite requires the app name in the page title or meta description', () => {
+    const bodyOnly = `<html><head><title>Home</title></head><body><p>Blender 3D software download</p></body></html>`;
+    assert.equal(isLikelyAppWebsite(bodyOnly, 'Blender'), false);
+    const titleOnly = `<html><head><title>Blender - 3D software</title></head><body><p>Download</p></body></html>`;
+    assert.equal(isLikelyAppWebsite(titleOnly, 'Blender'), true);
+});
+
+test('real blender.com kitchen page is rejected and blender.org-like page accepted', () => {
+    const blenderCom = `<html><head><title>Blender - All Things Blender, All In One Place</title>
+        <meta name="description" content="The authority on kitchen blender appliance for the home or business, providing expert blender reviews to help consumers make the best buying decision." />
+        <link rel="https://api.w.org/" href="https://blender.com/wp-json/" />
+        </head><body><h1>Blender</h1><p>Add to cart</p><p>Free shipping</p>
+        <script>var download = "Download image"; var li = "Share on Twitter";</script>
+        <p>Kitchen recipes and cookware reviews</p></body></html>`;
+    assert.equal(isLikelyAppWebsite(blenderCom, 'Blender'), false);
+    assert.equal(isSoftwareSite(blenderCom), true);
+
+    const blenderOrg = `<html><head><title>Blender - The Free and Open Source 3D Creation Software</title>
+        <meta name="description" content="Blender is the free and open source 3D creation suite." />
+        </head><body><p>Download Blender</p><p>macOS documentation and release notes</p></body></html>`;
+    assert.equal(isLikelyAppWebsite(blenderOrg, 'Blender'), true);
 });
 
 test('isLikelyBundleSite allows minimal sites but vetoes pure shops', () => {
@@ -520,4 +556,17 @@ test('extractPageSummary reads title, meta description and og:description', () =
     );
     assert.deepEqual(extractPageSummary('<html><body>no head</body></html>'), { title: '', description: '' });
     assert.deepEqual(extractPageSummary(''), { title: '', description: '' });
+});
+
+test('extractCanonicalUrl reads the canonical link and ignores missing or relative ones', () => {
+    assert.equal(
+        extractCanonicalUrl('<html><head><link rel="canonical" href="https://www.blender.org/" /></head></html>'),
+        'https://www.blender.org/',
+    );
+    assert.equal(
+        extractCanonicalUrl('<head><link href="https://example.com/page" rel="canonical"></head>'),
+        'https://example.com/page',
+    );
+    assert.equal(extractCanonicalUrl('<head><link rel="canonical" href="/relative"></head>'), '');
+    assert.equal(extractCanonicalUrl('<head></head>'), '');
 });

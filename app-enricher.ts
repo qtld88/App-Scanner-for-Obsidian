@@ -5,6 +5,7 @@ import {
     AppHints,
     domainCandidatesFromBundleId,
     emptyHints,
+    extractCanonicalUrl,
     extractPageSummary,
     githubFromFeedUrl,
     isLikelyAppWebsite,
@@ -58,15 +59,35 @@ async function probeBundleWebsite(url: string): Promise<boolean> {
     return isLikelyBundleSite(html);
 }
 
-async function probeNameWebsite(url: string, appName: string): Promise<boolean> {
+async function probeNameWebsite(url: string, appName: string): Promise<string | null> {
     const html = await fetchPage(url, 3000);
     if (!html) {
-        return false;
+        return null;
     }
     if (isParkedPage(html)) {
-        return false;
+        return null;
     }
-    return isLikelyAppWebsite(html, appName);
+    if (!isLikelyAppWebsite(html, appName)) {
+        return null;
+    }
+    const canonical = extractCanonicalUrl(html);
+    if (canonical) {
+        try {
+            const candidateUrl = new URL(url);
+            const canonicalUrl = new URL(canonical);
+            const candidateHost = candidateUrl.hostname.toLowerCase().replace(/^www\./, '');
+            const canonicalHost = canonicalUrl.hostname.toLowerCase().replace(/^www\./, '');
+            if (candidateHost && candidateHost === canonicalHost) {
+                if (canonicalUrl.pathname === '/' && !canonicalUrl.search) {
+                    return canonicalUrl.origin;
+                }
+                return canonicalUrl.toString();
+            }
+        } catch {
+            // ignore malformed canonical URL
+        }
+    }
+    return url;
 }
 
 export async function fetchWebsiteSummary(url: string): Promise<{ title: string; description: string }> {
@@ -257,8 +278,9 @@ export async function collectAppHints(app: { name: string; path: string }): Prom
 
     if (!website) {
         for (const candidate of nameDomainCandidates(app.name)) {
-            if (await probeNameWebsite(candidate, app.name)) {
-                website = candidate;
+            const accepted = await probeNameWebsite(candidate, app.name);
+            if (accepted) {
+                website = accepted;
                 break;
             }
         }

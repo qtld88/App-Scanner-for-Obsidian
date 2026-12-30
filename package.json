@@ -1,6 +1,6 @@
 {
   "name": "obsidian-app-inventory",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "description": "Obsidian plugin for application inventory",
   "main": "main.js",
   "scripts": {

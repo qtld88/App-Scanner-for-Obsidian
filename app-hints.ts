@@ -108,6 +108,22 @@ export function githubFromFeedUrl(feedUrl: string): { githubUrl: string; website
     }
 
     const host = parsed.hostname.toLowerCase();
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    if (
+        host === 'raw.githubusercontent.com' ||
+        host.endsWith('.githubusercontent.com') ||
+        host === 'githubusercontent.com'
+    ) {
+        const owner = segments[0] || '';
+        const repo = segments[1] || '';
+        if (owner && repo) {
+            return { githubUrl: `https://github.com/${owner}/${repo}`, website: '' };
+        }
+        return null;
+    }
+    if (host === 'raw.github.com' || host === 'cdn.jsdelivr.net' || host === 'raw.githack.com') {
+        return null;
+    }
     if (host.endsWith('.github.io')) {
         const owner = host.slice(0, -'.github.io'.length);
         const repo = parsed.pathname.split('/').filter(Boolean)[0] || '';
@@ -121,7 +137,6 @@ export function githubFromFeedUrl(feedUrl: string): { githubUrl: string; website
     }
 
     if (host === 'github.com' || host === 'www.github.com') {
-        const segments = parsed.pathname.split('/').filter(Boolean);
         const owner = segments[0] || '';
         const repo = segments[1] || '';
         return {
@@ -448,7 +463,16 @@ export function isSoftwareSite(html: string): boolean {
 }
 
 export function isLikelyAppWebsite(html: string, appName: string): boolean {
-    return pageMentionsApp(html, appName) && isSoftwareSite(html);
+    const source = typeof html === 'string' ? html : '';
+    if (ECOMMERCE_PATTERN.test(source)) {
+        return false;
+    }
+    const summary = extractPageSummary(source);
+    const metaText = `${summary.title} ${summary.description}`;
+    if (!pageMentionsApp(metaText, appName)) {
+        return false;
+    }
+    return isSoftwareSite(source);
 }
 
 export function isLikelyBundleSite(html: string): boolean {
@@ -494,4 +518,26 @@ export function extractPageSummary(html: string): { title: string; description: 
     }
 
     return { title, description };
+}
+
+export function extractCanonicalUrl(html: string): string {
+    const source = typeof html === 'string' ? html : '';
+    const linkPattern = /<link\b[^>]*>/gi;
+    let match: RegExpExecArray | null;
+    while ((match = linkPattern.exec(source)) !== null) {
+        const tag = match[0];
+        const relMatch = tag.match(/\brel\s*=\s*["']([^"']*)["']/i);
+        if (!relMatch || relMatch[1].toLowerCase().split(/\s+/).indexOf('canonical') === -1) {
+            continue;
+        }
+        const hrefMatch = tag.match(/\bhref\s*=\s*["']([^"']*)["']/i);
+        if (!hrefMatch) {
+            continue;
+        }
+        const href = decodeHtmlEntities(hrefMatch[1]).trim();
+        if (/^https?:\/\//i.test(href)) {
+            return href;
+        }
+    }
+    return '';
 }
