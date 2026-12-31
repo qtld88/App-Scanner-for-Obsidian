@@ -17,7 +17,7 @@ Plugin id: `app-inventory`
 
 ## Requirements
 
-- **Obsidian** v0.15.0 or higher
+- **Obsidian** v1.6.6 or higher
 - **macOS** (currently macOS-only due to system-specific commands)
 - **An LLM provider** (optional, for AI-powered metadata): Ollama, OpenCode Zen, OpenCode Go, Google Gemini, Anthropic Claude or OpenAI ChatGPT
 
@@ -164,6 +164,7 @@ npm run build
 # Run the unit tests
 npm test
 # CI (.github/workflows/test.yml) runs npm ci, npm test and npm run build on push and pull requests
+# Release (.github/workflows/release.yml) runs on *.*.* tags: build, attest main.js/manifest.json/styles.css and create the GitHub release
 ```
 
 ### Project Structure

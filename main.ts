@@ -20,6 +20,42 @@ import { buildNoteContent } from './note-content';
 import { formatRefreshStatus, formatRefreshSummary, formatSyncStatus, formatSyncSummary, shouldBlockQuit } from './sync-status';
 import { cleanAppName, isNoteInFolder, matchNotesToApps } from './path-utils';
 import { shouldSkipDismissed } from './review-batch';
+import { errorMessage } from './errors';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+interface WindowWithRequire extends Window {
+    require?: (id: string) => unknown;
+}
+
+interface ObsidianAppExtras {
+    setting?: { open(): void; openTabById(id: string): void };
+    quit?: () => void;
+}
+
+interface MenuTemplateEntry {
+    type?: string;
+    label?: string;
+    role?: string;
+    accelerator?: string;
+    id?: string;
+    enabled?: boolean;
+    visible?: boolean;
+    checked?: boolean;
+    click?: () => void;
+    submenu?: MenuTemplateEntry[];
+}
+
+interface ElectronRemote {
+    Menu?: {
+        getApplicationMenu?: () => unknown;
+        buildFromTemplate?: (template: MenuTemplateEntry[]) => unknown;
+        setApplicationMenu?: (menu: unknown) => void;
+    };
+    app?: { quit?: () => void };
+}
 
 export default class AppInventoryPlugin extends Plugin {
     settings: AppInventorySettings;
@@ -29,8 +65,8 @@ export default class AppInventoryPlugin extends Plugin {
     private syncing = false;
     private allowQuit = false;
     private quitModalOpen = false;
-    private electronRemote: any = null;
-    private originalAppMenu: any = null;
+    private electronRemote: ElectronRemote | null = null;
+    private originalAppMenu: unknown = null;
     private lastNoteError = '';
     private cancelRequested = false;
     private statusBarEl: HTMLElement;
@@ -80,17 +116,17 @@ export default class AppInventoryPlugin extends Plugin {
         this.addSettingTab(new AppInventorySettingTab(this.app, this));
 
         this.statusBarEl = this.addStatusBarItem();
-        this.statusBarEl.style.display = 'none';
         this.statusBarEl.addClass('mod-clickable');
+        this.statusBarEl.addClass('app-inventory-status-hidden');
         this.statusBarEl.addEventListener('click', () => {
             try {
-                const setting = (this.app as any).setting;
+                const setting = (this.app as unknown as ObsidianAppExtras).setting;
                 if (!setting) {
                     return;
                 }
                 setting.open();
                 setting.openTabById('app-inventory');
-            } catch (error) {
+            } catch (error: unknown) {
                 console.error('Failed to open plugin settings:', error);
             }
         });
@@ -100,7 +136,6 @@ export default class AppInventoryPlugin extends Plugin {
                 return;
             }
             event.preventDefault();
-            event.returnValue = 'Sync in progress';
             this.openQuitModal();
         });
 
@@ -149,7 +184,10 @@ export default class AppInventoryPlugin extends Plugin {
         ).open();
     }
 
-    private readMenuItemProp(item: any, name: string, fallback: any): any {
+    private readMenuItemProp(item: unknown, name: string, fallback: unknown): unknown {
+        if (!isRecord(item)) {
+            return fallback;
+        }
         try {
             const value = item[name];
             return value === undefined || value === null ? fallback : value;
@@ -158,7 +196,7 @@ export default class AppInventoryPlugin extends Plugin {
         }
     }
 
-    private isQuitMenuItemValues(role: any, accelerator: any, label: any): boolean {
+    private isQuitMenuItemValues(role: unknown, accelerator: unknown, label: unknown): boolean {
         if (role === 'quit') {
             return true;
         }
@@ -169,72 +207,31 @@ export default class AppInventoryPlugin extends Plugin {
         return typeof label === 'string' && /quit/i.test(label);
     }
 
-    private isQuitMenuItem(item: any): boolean {
-        if (!item) {
-            return false;
-        }
-        return this.isQuitMenuItemValues(
-            this.readMenuItemProp(item, 'role', ''),
-            this.readMenuItemProp(item, 'accelerator', ''),
-            this.readMenuItemProp(item, 'label', '')
-        );
-    }
-
-    private findQuitMenuItem(menu: any): any {
-        let items: any[];
-        try {
-            items = menu?.items;
-        } catch {
-            return null;
-        }
-        if (!Array.isArray(items)) {
-            return null;
-        }
-        for (const item of items) {
-            if (this.isQuitMenuItem(item)) {
-                return item;
-            }
-            let submenu: any = null;
-            try {
-                submenu = item.submenu;
-            } catch {
-                submenu = null;
-            }
-            if (submenu) {
-                const nested = this.findQuitMenuItem(submenu);
-                if (nested) {
-                    return nested;
-                }
-            }
-        }
-        return null;
-    }
-
     private buildMenuTemplate(
-        items: any[],
+        items: unknown[],
         quitHandler: () => void,
         state: { rebuiltQuit: boolean }
-    ): any[] {
-        const template: any[] = [];
+    ): MenuTemplateEntry[] {
+        const template: MenuTemplateEntry[] = [];
         for (const item of items) {
             try {
                 const entry = this.menuItemToTemplate(item, quitHandler, state);
                 if (entry) {
                     template.push(entry);
                 }
-            } catch (error) {
-                console.error('Menu item skipped:', error);
+            } catch (error: unknown) {
+                console.error('Menu item skipped:', errorMessage(error));
             }
         }
         return template;
     }
 
     private menuItemToTemplate(
-        item: any,
+        item: unknown,
         quitHandler: () => void,
         state: { rebuiltQuit: boolean }
-    ): any {
-        if (!item) {
+    ): MenuTemplateEntry | null {
+        if (!isRecord(item)) {
             return null;
         }
         const type = this.readMenuItemProp(item, 'type', '');
@@ -255,7 +252,7 @@ export default class AppInventoryPlugin extends Plugin {
             };
         }
 
-        const entry: any = {};
+        const entry: MenuTemplateEntry = {};
         if (typeof label === 'string' && label) entry.label = label;
         if (typeof role === 'string' && role) entry.role = role;
         if (typeof accelerator === 'string' && accelerator) entry.accelerator = accelerator;
@@ -270,14 +267,14 @@ export default class AppInventoryPlugin extends Plugin {
         const checked = this.readMenuItemProp(item, 'checked', undefined);
         if (typeof checked === 'boolean') entry.checked = checked;
 
-        let submenu: any = null;
+        let submenu: unknown = null;
         try {
             submenu = item.submenu;
         } catch {
             submenu = null;
         }
-        if (submenu) {
-            let subItems: any[];
+        if (isRecord(submenu)) {
+            let subItems: unknown;
             try {
                 subItems = submenu.items;
             } catch {
@@ -285,28 +282,39 @@ export default class AppInventoryPlugin extends Plugin {
             }
             entry.submenu = this.buildMenuTemplate(Array.isArray(subItems) ? subItems : [], quitHandler, state);
         } else if (!entry.role) {
-            let click: any = null;
+            let click: unknown = null;
             try {
                 click = item.click;
             } catch {
                 click = null;
             }
             if (typeof click === 'function') {
-                entry.click = click;
+                entry.click = click as () => void;
             }
         }
 
         return entry;
     }
 
-    private rebuildQuitMenu(remote: any): void {
+    private rebuildQuitMenu(remote: ElectronRemote): void {
         try {
-            const appMenu = remote.Menu?.getApplicationMenu?.();
-            if (!appMenu) {
+            const menuApi = remote.Menu;
+            if (
+                !menuApi ||
+                typeof menuApi.getApplicationMenu !== 'function' ||
+                typeof menuApi.buildFromTemplate !== 'function' ||
+                typeof menuApi.setApplicationMenu !== 'function'
+            ) {
                 console.warn('Quit menu unavailable; quit is blocked by beforeunload only.');
                 return;
             }
-            const topItems: any[] = appMenu.items;
+            const appMenu = menuApi.getApplicationMenu();
+            let topItems: unknown = null;
+            try {
+                topItems = isRecord(appMenu) ? appMenu.items : null;
+            } catch {
+                topItems = null;
+            }
             if (!Array.isArray(topItems)) {
                 console.warn('Quit menu items unavailable; quit is blocked by beforeunload only.');
                 return;
@@ -326,11 +334,11 @@ export default class AppInventoryPlugin extends Plugin {
                 console.warn('Quit menu item not found; quit is blocked by beforeunload only.');
                 return;
             }
-            const newMenu = remote.Menu.buildFromTemplate(template);
-            remote.Menu.setApplicationMenu(newMenu);
+            const newMenu = menuApi.buildFromTemplate(template);
+            menuApi.setApplicationMenu(newMenu);
             this.originalAppMenu = appMenu;
-        } catch (error) {
-            console.warn('Failed to rebuild quit menu; quit is blocked by beforeunload only.', error);
+        } catch (error: unknown) {
+            console.warn('Failed to rebuild quit menu; quit is blocked by beforeunload only.', errorMessage(error));
         }
     }
 
@@ -339,53 +347,58 @@ export default class AppInventoryPlugin extends Plugin {
             return;
         }
         try {
-            this.electronRemote.Menu.setApplicationMenu(this.originalAppMenu);
-        } catch (error) {
-            console.error('Failed to restore application menu:', error);
+            this.electronRemote?.Menu?.setApplicationMenu?.(this.originalAppMenu);
+        } catch (error: unknown) {
+            console.error('Failed to restore application menu:', errorMessage(error));
         }
         this.originalAppMenu = null;
     }
 
     private setupElectronQuitGuard(): void {
         try {
-            const nodeRequire: any = (window as any).require || (globalThis as any).require;
+            const nodeRequire = (window as WindowWithRequire).require;
             if (typeof nodeRequire !== 'function') {
                 return;
             }
             const electron = nodeRequire('electron');
-            let remote = electron?.remote ?? null;
-            if (!remote) {
+            let remoteCandidate: unknown = isRecord(electron) ? electron.remote : null;
+            if (!remoteCandidate) {
                 try {
-                    remote = nodeRequire('@electron/remote');
+                    remoteCandidate = nodeRequire('@electron/remote');
                 } catch {
-                    remote = null;
+                    remoteCandidate = null;
                 }
             }
-            if (!remote) {
+            if (!isRecord(remoteCandidate) || !isRecord(remoteCandidate.Menu)) {
+                return;
+            }
+            const remote = remoteCandidate as unknown as ElectronRemote;
+            if (!remote.Menu) {
                 return;
             }
             this.electronRemote = remote;
             this.rebuildQuitMenu(remote);
-        } catch (error) {
-            console.warn('Failed to set up quit guard; quit is blocked by beforeunload only.', error);
+        } catch (error: unknown) {
+            console.warn('Failed to set up quit guard; quit is blocked by beforeunload only.', errorMessage(error));
         }
     }
 
     private quitApplication(): void {
         try {
-            if (this.electronRemote?.app?.quit) {
-                this.electronRemote.app.quit();
+            const remote = this.electronRemote;
+            if (remote?.app?.quit) {
+                remote.app.quit();
                 return;
             }
-            const appAny = this.app as any;
-            if (typeof appAny.quit === 'function') {
-                appAny.quit();
+            const appExtras = this.app as unknown as ObsidianAppExtras;
+            if (typeof appExtras.quit === 'function') {
+                appExtras.quit();
                 return;
             }
             window.close();
-        } catch (error) {
+        } catch (error: unknown) {
             this.allowQuit = false;
-            console.error('Failed to quit application:', error);
+            console.error('Failed to quit application:', errorMessage(error));
             window.close();
         }
     }
@@ -406,7 +419,7 @@ export default class AppInventoryPlugin extends Plugin {
             this.statusHideTimeout = null;
         }
         this.statusBarEl.textContent = text;
-        this.statusBarEl.style.display = '';
+        this.statusBarEl.removeClass('app-inventory-status-hidden');
     }
 
     private hideProgress(): void {
@@ -418,7 +431,7 @@ export default class AppInventoryPlugin extends Plugin {
             return;
         }
         this.statusBarEl.textContent = '';
-        this.statusBarEl.style.display = 'none';
+        this.statusBarEl.addClass('app-inventory-status-hidden');
     }
 
     private showSummary(text: string): void {
@@ -433,7 +446,7 @@ export default class AppInventoryPlugin extends Plugin {
         this.stopAutoSync();
         const intervalMs = this.settings.syncInterval * 60 * 60 * 1000;
         this.syncIntervalId = window.setInterval(() => {
-            this.syncApplications();
+            void this.syncApplications();
         }, intervalMs);
     }
 
@@ -494,7 +507,7 @@ export default class AppInventoryPlugin extends Plugin {
         let pendingReview: BatchReviewItem[] = [];
         const noteByAppName = new Map<string, TFile>();
         const skippedReasonCounts = new Map<string, number>();
-        let loopError: any = null;
+        let loopError: unknown = null;
         let consecutiveLlmFailures = 0;
         let lastLlmError = '';
 
@@ -551,7 +564,7 @@ export default class AppInventoryPlugin extends Plugin {
                     let hints: AppHints = emptyHints();
                     try {
                         hints = await collectAppHints(app, this.settings.githubToken);
-                    } catch (error) {
+                    } catch (error: unknown) {
                         console.error('Failed to collect app hints:', error);
                     }
 
@@ -603,7 +616,7 @@ export default class AppInventoryPlugin extends Plugin {
                             } else {
                                 skipped++;
                             }
-                        } catch (error) {
+                        } catch (error: unknown) {
                             this.handleNoteError(app, error);
                             skipped++;
                         }
@@ -635,7 +648,7 @@ export default class AppInventoryPlugin extends Plugin {
                     }
                     pendingReview.push({ app, metadata, hints, reasons });
                 }
-            } catch (error) {
+            } catch (error: unknown) {
                 loopError = error;
                 console.error('Sync loop error:', error);
             }
@@ -643,7 +656,7 @@ export default class AppInventoryPlugin extends Plugin {
             if (!isRefresh && orphanedNotes.length > 0) {
                 notice.setMessage(`Found ${orphanedNotes.length} orphaned notes`);
             }
-        } catch (error) {
+        } catch (error: unknown) {
             loopError = error;
             console.error('Sync error:', error);
         }
@@ -667,7 +680,7 @@ export default class AppInventoryPlugin extends Plugin {
                             } else {
                                 skipped++;
                             }
-                        } catch (error) {
+                        } catch (error: unknown) {
                             this.handleNoteError(item.app, error);
                             skipped++;
                         }
@@ -695,7 +708,7 @@ export default class AppInventoryPlugin extends Plugin {
             notice.hide();
             const errorParts: string[] = [];
             if (loopError) {
-                errorParts.push(loopError?.message ?? String(loopError));
+                errorParts.push(errorMessage(loopError));
             }
             if (this.lastNoteError) {
                 errorParts.push(this.lastNoteError);
@@ -725,9 +738,9 @@ export default class AppInventoryPlugin extends Plugin {
                 ? `${formatRefreshSummary(refreshed, added, skipped)}${orphanSuffix}`
                 : `${formatSyncSummary(added, skipped)}${orphanSuffix}`;
             this.showSummary(summaryText);
-        } catch (error) {
+        } catch (error: unknown) {
             notice.hide();
-            new Notice(`Sync failed: ${error.message}`, 10000);
+            new Notice(`Sync failed: ${errorMessage(error)}`, 10000);
             console.error('Sync error:', error);
             this.showSummary('App inventory: sync failed');
         } finally {
@@ -790,8 +803,8 @@ export default class AppInventoryPlugin extends Plugin {
         });
     }
 
-    private handleNoteError(app: Application, error: any): void {
-        const message = error?.message ?? String(error);
+    private handleNoteError(app: Application, error: unknown): void {
+        const message = errorMessage(error);
         this.lastNoteError = message;
         console.error('Failed to create note:', error);
         new Notice(`Failed to create note for ${app.name}: ${message}`);
@@ -812,7 +825,7 @@ export default class AppInventoryPlugin extends Plugin {
             }
             try {
                 await adapter.mkdir(current);
-            } catch (error) {
+            } catch (error: unknown) {
                 if (!(await adapter.exists(current))) {
                     throw error;
                 }
@@ -907,13 +920,17 @@ class AppInventorySettingTab extends PluginSettingTab {
         const {containerEl} = this;
         containerEl.empty();
 
-        containerEl.createEl('h2', { text: 'Application Inventory Settings' });
+        new Setting(containerEl)
+            .setName('Application Inventory Settings')
+            .setHeading();
 
         new Setting(containerEl)
             .setName('Run application sync')
             .setDesc("Run 'Application Inventory: Sync installed applications' from the command palette (Cmd+P) to add missing apps, or 'Refresh all application notes (LLM)' to re-run hints and the LLM for every installed app that already has a note.");
 
-        containerEl.createEl('h3', { text: 'Paths' });
+        new Setting(containerEl)
+            .setName('Paths')
+            .setHeading();
 
         new Setting(containerEl)
             .setName('Applications folder')
@@ -945,7 +962,9 @@ class AppInventorySettingTab extends PluginSettingTab {
                     await this.plugin.saveSettings();
                 }));
 
-        containerEl.createEl('h3', { text: 'Filters' });
+        new Setting(containerEl)
+            .setName('Filters')
+            .setHeading();
 
         new Setting(containerEl)
             .setName('Blacklist')
@@ -962,7 +981,9 @@ class AppInventorySettingTab extends PluginSettingTab {
                 text.inputEl.rows = 3;
             });
 
-        containerEl.createEl('h3', { text: 'LLM Settings' });
+        new Setting(containerEl)
+            .setName('LLM Settings')
+            .setHeading();
 
         new Setting(containerEl)
             .setName('Use LLM for metadata')
@@ -1099,7 +1120,9 @@ class AppInventorySettingTab extends PluginSettingTab {
                     this.display();
                 }));
 
-        containerEl.createEl('h3', { text: 'Automatic Sync' });
+        new Setting(containerEl)
+            .setName('Automatic Sync')
+            .setHeading();
 
         new Setting(containerEl)
             .setName('Enable automatic sync')

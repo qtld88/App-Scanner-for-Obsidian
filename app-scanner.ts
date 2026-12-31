@@ -1,4 +1,4 @@
-import { App, TFile, normalizePath } from 'obsidian';
+import { App, normalizePath } from 'obsidian';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import * as path from 'path';
@@ -46,7 +46,7 @@ export class AppScanner {
             }
             try {
                 await adapter.mkdir(current);
-            } catch (error) {
+            } catch (error: unknown) {
                 if (!(await adapter.exists(current))) {
                     throw error;
                 }
@@ -99,7 +99,7 @@ export class AppScanner {
             }
 
             return apps;
-        } catch (error) {
+        } catch (error: unknown) {
             console.error('Failed to scan applications:', error);
             return [];
         }
@@ -114,12 +114,13 @@ export class AppScanner {
         const adapter = this.app.vault.adapter;
         try {
             await this.ensureFolder(iconFolder);
-        } catch (error) {
+        } catch (error: unknown) {
             console.error('Failed to create icon folder:', error);
             return null;
         }
 
-        const vaultPath = (adapter as any).basePath;
+        const basePath = (adapter as unknown as { basePath?: unknown }).basePath;
+        const vaultPath = typeof basePath === 'string' ? basePath : '';
         const fullIconPath = path.join(vaultPath, iconPath);
 
         try {
@@ -173,7 +174,7 @@ export class AppScanner {
                 fullIconPath,
             ]);
             return iconFile;
-        } catch (error) {
+        } catch (error: unknown) {
             console.error(`Failed to extract icon for ${appName}:`, error);
             return null;
         }

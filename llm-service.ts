@@ -37,7 +37,11 @@ const PROVIDER_NAMES: Record<Provider, string> = {
 };
 
 function sleep(ms: number): Promise<void> {
-    return new Promise(resolve => setTimeout(resolve, ms));
+    return new Promise(resolve => window.setTimeout(resolve, ms));
+}
+
+function errorMessage(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
 }
 
 function retryAfterMs(headers: Record<string, string>, fallbackMs: number): number {
@@ -84,9 +88,9 @@ export class LLMService {
     async startOllama(): Promise<void> {
         try {
             await execAsync('ollama serve > /dev/null 2>&1 &');
-            await new Promise(resolve => setTimeout(resolve, 2000));
-        } catch (error) {
-            console.error('Failed to start Ollama:', error);
+            await new Promise(resolve => window.setTimeout(resolve, 2000));
+        } catch (error: unknown) {
+            console.error('Failed to start Ollama:', errorMessage(error));
         }
     }
 
@@ -112,18 +116,18 @@ export class LLMService {
         const request = requestUrl({ url, method: 'HEAD', throw: false })
             .then(response => response.status >= 200 && response.status < 300)
             .catch(() => false);
-        let timeoutId: ReturnType<typeof setTimeout> | undefined;
+        let timeoutId: number | undefined;
         const timeout = new Promise<boolean>(resolve => {
-            timeoutId = setTimeout(() => resolve(false), 3000);
+            timeoutId = window.setTimeout(() => resolve(false), 3000);
         });
         const result = await Promise.race([request, timeout]);
         if (timeoutId !== undefined) {
-            clearTimeout(timeoutId);
+            window.clearTimeout(timeoutId);
         }
         return result;
     }
 
-    private async postLLM(req: { url: string; method: string; headers: Record<string, string>; body: string }, provider: Provider): Promise<{ ok: boolean; json?: any; error?: string }> {
+    private async postLLM(req: { url: string; method: string; headers: Record<string, string>; body: string }, provider: Provider): Promise<{ ok: boolean; json?: unknown; error?: string }> {
         const label = PROVIDER_NAMES[provider];
         let attempt = 0;
         while (true) {
@@ -136,7 +140,8 @@ export class LLMService {
                     throw: false,
                 });
                 if (response.status < 400) {
-                    return { ok: true, json: response.json };
+                    const json: unknown = response.json;
+                    return { ok: true, json };
                 }
                 const excerpt = (response.text || '').replace(/\s+/g, ' ').trim().slice(0, 200);
                 const error = `${label} HTTP ${response.status}: ${excerpt}`;
@@ -149,8 +154,8 @@ export class LLMService {
                 }
                 console.error(error);
                 return { ok: false, error };
-            } catch (error) {
-                const message = error instanceof Error ? error.message : String(error);
+            } catch (error: unknown) {
+                const message = errorMessage(error);
                 if (attempt < 2) {
                     await sleep(attempt === 0 ? 1000 : 2000);
                     attempt++;
@@ -179,13 +184,13 @@ export class LLMService {
             })
                 .then(response => ({ status: response.status, text: response.text || '' }))
                 .catch(() => ({ status: 0, text: '' }));
-            let timeoutId: ReturnType<typeof setTimeout> | undefined;
+            let timeoutId: number | undefined;
             const timeout = new Promise<{ status: number; text: string }>(resolve => {
-                timeoutId = setTimeout(() => resolve({ status: -1, text: '' }), 5000);
+                timeoutId = window.setTimeout(() => resolve({ status: -1, text: '' }), 5000);
             });
             const result = await Promise.race([request, timeout]);
             if (timeoutId !== undefined) {
-                clearTimeout(timeoutId);
+                window.clearTimeout(timeoutId);
             }
             return result;
         };
@@ -203,8 +208,8 @@ export class LLMService {
             }
             const excerpt = result.text.replace(/\s+/g, ' ').trim().slice(0, 120);
             return { ok: false, message: `Connection failed: HTTP ${result.status} ${excerpt}`.trim() };
-        } catch (error) {
-            return { ok: false, message: `Connection failed: ${error instanceof Error ? error.message : String(error)}` };
+        } catch (error: unknown) {
+            return { ok: false, message: `Connection failed: ${errorMessage(error)}` };
         }
     }
 
@@ -247,8 +252,8 @@ export class LLMService {
                             effective.storeDescription = info.description;
                         }
                     }
-                } catch (error) {
-                    console.error('iTunes lookup failed:', error);
+                } catch (error: unknown) {
+                    console.error('iTunes lookup failed:', errorMessage(error));
                 }
             }
 
@@ -269,8 +274,8 @@ export class LLMService {
                     if (summary.description) {
                         effective.websiteDescription = summary.description;
                     }
-                } catch (error) {
-                    console.error('Website summary failed:', error);
+                } catch (error: unknown) {
+                    console.error('Website summary failed:', errorMessage(error));
                 }
             }
             const prompt = buildPrompt(appName, website, buildHintsContext(effective));
@@ -301,8 +306,8 @@ export class LLMService {
                 return null;
             }
             return applyVerifiedUrl(normalizeMetadata(metadata), effective);
-        } catch (error) {
-            this.lastError = error instanceof Error ? error.message : String(error);
+        } catch (error: unknown) {
+            this.lastError = errorMessage(error);
             console.error(`LLM query failed (${provider}):`, error);
             return null;
         }

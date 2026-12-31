@@ -98,3 +98,11 @@
     font-size: 0.85em;
     opacity: 0.8;
 }
+
+.app-inventory-status-hidden {
+    display: none;
+}
+
+.app-inventory-open-link-hidden {
+    display: none;
+}

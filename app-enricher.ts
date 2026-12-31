@@ -12,7 +12,6 @@ import {
     isLikelyBundleSite,
     isParkedPage,
     nameDomainCandidates,
-    pageMentionsApp,
     parseCodesign,
     parseSearchResults,
     bundleOrgSegment,
@@ -21,6 +20,14 @@ import {
 } from './app-hints';
 
 const execFileAsync = promisify(execFile);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function errorMessage(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
+}
 
 const hintsCache = new Map<string, AppHints>();
 const pageCache = new Map<string, string | null>();
@@ -47,13 +54,13 @@ async function fetchPage(url: string, timeoutMs: number): Promise<string | null>
     const request = requestUrl({ url, method: 'GET', throw: false })
         .then(response => response.status === 200 ? (response.text ?? '') : null)
         .catch(() => null);
-    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    let timeoutId: number | undefined;
     const timeout = new Promise<null>(resolve => {
-        timeoutId = setTimeout(() => resolve(null), timeoutMs);
+        timeoutId = window.setTimeout(() => resolve(null), timeoutMs);
     });
     const result = await Promise.race([request, timeout]);
     if (timeoutId !== undefined) {
-        clearTimeout(timeoutId);
+        window.clearTimeout(timeoutId);
     }
     pageCache.set(url, result);
     return result;
@@ -200,8 +207,8 @@ export async function searchWebsite(appName: string, signer: string): Promise<st
                 return verified;
             }
         }
-    } catch (error) {
-        console.error('Web search failed:', error);
+    } catch (error: unknown) {
+        console.error('Web search failed:', errorMessage(error));
     }
     return null;
 }
@@ -210,7 +217,7 @@ async function throttleGithub(): Promise<void> {
     const elapsed = Date.now() - lastGithubCall;
     const wait = 6500 - elapsed;
     if (wait > 0) {
-        await new Promise(resolve => setTimeout(resolve, wait));
+        await new Promise(resolve => window.setTimeout(resolve, wait));
     }
     lastGithubCall = Date.now();
 }
@@ -221,7 +228,7 @@ function runGithubSerialized<T>(task: () => Promise<T>): Promise<T> {
     return run;
 }
 
-async function searchGithub(searchUrl: string, githubToken: string): Promise<{ ok: boolean; items: any[] }> {
+async function searchGithub(searchUrl: string, githubToken: string): Promise<{ ok: boolean; items: unknown[] }> {
     return runGithubSerialized(async () => {
         await throttleGithub();
         const headers: Record<string, string> = { Accept: 'application/vnd.github+json' };
@@ -232,32 +239,37 @@ async function searchGithub(searchUrl: string, githubToken: string): Promise<{ o
             const request = requestUrl({ url: searchUrl, method: 'GET', headers, throw: false })
                 .then(response => ({
                     status: response.status,
-                    json: response.status >= 200 && response.status < 300 ? response.json : null,
+                    json: (response.status >= 200 && response.status < 300 ? response.json : null) as unknown,
                 }))
-                .catch(() => ({ status: 0, json: null }));
-            let timeoutId: ReturnType<typeof setTimeout> | undefined;
-            const timeout = new Promise<{ status: number; json: any }>(resolve => {
-                timeoutId = setTimeout(() => resolve({ status: 0, json: null }), 3000);
+                .catch(() => ({ status: 0, json: null as unknown }));
+            let timeoutId: number | undefined;
+            const timeout = new Promise<{ status: number; json: unknown }>(resolve => {
+                timeoutId = window.setTimeout(() => resolve({ status: 0, json: null }), 3000);
             });
             const result = await Promise.race([request, timeout]);
             if (timeoutId !== undefined) {
-                clearTimeout(timeoutId);
+                window.clearTimeout(timeoutId);
             }
             if (result.status < 200 || result.status >= 300) {
                 console.error(`GitHub search failed: HTTP ${result.status}`);
                 return { ok: false, items: [] };
             }
-            const items = Array.isArray(result.json?.items) ? result.json.items : [];
+            const items = isRecord(result.json) && Array.isArray(result.json.items) ? result.json.items : [];
             return { ok: true, items };
-        } catch (error) {
-            console.error('GitHub search failed:', error);
+        } catch (error: unknown) {
+            console.error('GitHub search failed:', errorMessage(error));
             return { ok: false, items: [] };
         }
     });
 }
 
-function outputOf(error: any): string {
-    return `${error?.stdout ?? ''}\n${error?.stderr ?? ''}`;
+function outputOf(error: unknown): string {
+    if (!isRecord(error)) {
+        return '\n';
+    }
+    const stdout = typeof error.stdout === 'string' ? error.stdout : '';
+    const stderr = typeof error.stderr === 'string' ? error.stderr : '';
+    return `${stdout}\n${stderr}`;
 }
 
 export async function collectAppHints(app: { name: string; path: string }, githubToken = ''): Promise<AppHints> {
@@ -276,7 +288,8 @@ export async function collectAppHints(app: { name: string; path: string }, githu
             '-',
             `${app.path}/Contents/Info.plist`,
         ]);
-        Object.assign(hints, parseInfoPlist(JSON.parse(stdout)));
+        const plist: unknown = JSON.parse(stdout);
+        Object.assign(hints, parseInfoPlist(plist));
     } catch {
         // Info.plist unreadable, keep empty defaults
     }
@@ -284,7 +297,7 @@ export async function collectAppHints(app: { name: string; path: string }, githu
     try {
         const { stdout, stderr } = await execFileAsync('codesign', ['-dv', '--verbose=2', app.path]);
         Object.assign(hints, parseCodesign(`${stdout}\n${stderr}`));
-    } catch (error) {
+    } catch (error: unknown) {
         Object.assign(hints, parseCodesign(outputOf(error)));
     }
 

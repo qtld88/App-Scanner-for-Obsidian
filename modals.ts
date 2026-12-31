@@ -156,10 +156,10 @@ export class BatchReviewModal extends Modal {
             const raw = (item.metadata.url || '').trim();
             if (/^https?:\/\//i.test(raw)) {
                 openLink.href = raw;
-                openLink.style.display = '';
+                openLink.removeClass('app-inventory-open-link-hidden');
             } else {
                 openLink.removeAttribute('href');
-                openLink.style.display = 'none';
+                openLink.addClass('app-inventory-open-link-hidden');
             }
         };
         const urlInput = urlField.createEl('input', {
@@ -273,7 +273,7 @@ export class BatchReviewModal extends Modal {
                         card.scrollIntoView({ behavior: 'smooth', block: 'center' });
                     }
                     card.addClass('app-inventory-card-error');
-                    setTimeout(() => {
+                    window.setTimeout(() => {
                         card.removeClass('app-inventory-card-error');
                     }, 2500);
                 }
@@ -355,7 +355,7 @@ export class DiscardReviewModal extends Modal {
             this.close();
             this.onContinue();
         });
-        setTimeout(() => continueButton.focus(), 0);
+        window.setTimeout(() => continueButton.focus(), 0);
         buttonContainer.createEl('button', { text: 'Discard and close' })
             .addEventListener('click', () => {
                 this.resolved = true;
@@ -410,7 +410,7 @@ export class QuitDuringSyncModal extends Modal {
             this.close();
             this.onKeepSyncing();
         });
-        setTimeout(() => keepButton.focus(), 0);
+        window.setTimeout(() => keepButton.focus(), 0);
 
         buttonContainer.createEl('button', { text: 'Cancel sync and quit' })
             .addEventListener('click', () => {
@@ -471,31 +471,26 @@ export class OrphanNotesModal extends Modal {
             this.resolved = true;
             this.close();
         });
-        setTimeout(() => keepButton.focus(), 0);
+        window.setTimeout(() => keepButton.focus(), 0);
         buttonContainer.createEl('button', { text: `Delete ${this.notes.length} notes` })
-            .addEventListener('click', async () => {
-                let deleted = 0;
-                for (const note of this.notes) {
-                    try {
-                        const trash = (this.app.vault as any).trash;
-                        if (typeof trash === 'function') {
-                            try {
-                                await trash.call(this.app.vault, note, true);
-                            } catch {
-                                await this.app.vault.delete(note);
-                            }
-                        } else {
-                            await this.app.vault.delete(note);
-                        }
-                        deleted++;
-                    } catch (error) {
-                        console.error('Failed to delete orphan note:', error);
-                    }
-                }
-                new Notice(`Deleted ${deleted} orphaned note(s)`);
-                this.resolved = true;
-                this.close();
+            .addEventListener('click', () => {
+                void this.deleteNotes();
             });
+    }
+
+    private async deleteNotes(): Promise<void> {
+        let deleted = 0;
+        for (const note of this.notes) {
+            try {
+                await this.app.fileManager.trashFile(note);
+                deleted++;
+            } catch (error: unknown) {
+                console.error('Failed to delete orphan note:', error instanceof Error ? error.message : String(error));
+            }
+        }
+        new Notice(`Deleted ${deleted} orphaned note(s)`);
+        this.resolved = true;
+        this.close();
     }
 
     onClose() {

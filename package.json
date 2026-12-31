@@ -1,6 +1,6 @@
 {
   "name": "obsidian-app-inventory",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Obsidian plugin for application inventory",
   "main": "main.js",
   "scripts": {
@@ -13,7 +13,6 @@
   "license": "MIT",
   "devDependencies": {
     "@types/node": "^16.11.6",
-    "builtin-modules": "^5.0.0",
     "esbuild": "^0.27.2",
     "obsidian": "latest",
     "tslib": "2.4.0",

@@ -42,8 +42,20 @@ function asString(value: unknown): string {
     return typeof value === 'string' ? value.trim() : '';
 }
 
-export function parseInfoPlist(json: any): Partial<AppHints> {
-    const source = json && typeof json === 'object' ? json : {};
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export interface GithubRepo {
+    full_name: string;
+    homepage?: string | null;
+    description?: string | null;
+    fork?: boolean;
+    stargazers_count?: number;
+}
+
+export function parseInfoPlist(json: unknown): Partial<AppHints> {
+    const source: Record<string, unknown> = isRecord(json) ? json : {};
     const category = asString(source.LSApplicationCategoryType).replace(/^public\.app-category\./, '');
     return {
         bundleId: asString(source.CFBundleIdentifier),
@@ -188,7 +200,7 @@ function copyrightOwners(copyright: string): string[] {
 }
 
 export function scoreGithubRepo(
-    repo: { full_name: string; homepage?: string | null; description?: string | null; fork?: boolean; stargazers_count?: number },
+    repo: GithubRepo,
     hints: { appName: string; bundleId: string; domain: string | null; signer: string; copyright: string },
 ): number {
     if (repo.fork === true) {
@@ -228,14 +240,24 @@ export function scoreGithubRepo(
 }
 
 export function pickGithubRepo(
-    results: any[],
+    results: unknown[],
     hints: { appName: string; bundleId: string; domain: string | null; signer: string; copyright: string },
 ): { githubUrl: string; homepage: string; description: string; ambiguous: boolean } {
-    const hasHomepage = (repo: any): boolean =>
+    const hasHomepage = (repo: GithubRepo): boolean =>
         typeof repo.homepage === 'string' && repo.homepage.trim().length > 0;
 
-    const scored = (Array.isArray(results) ? results : [])
-        .filter(repo => repo && typeof repo.full_name === 'string' && repo.fork !== true)
+    const repos: GithubRepo[] = (Array.isArray(results) ? results : [])
+        .filter((repo): repo is GithubRepo =>
+            isRecord(repo) && typeof repo.full_name === 'string' && repo.fork !== true)
+        .map(repo => ({
+            full_name: repo.full_name,
+            homepage: typeof repo.homepage === 'string' ? repo.homepage : null,
+            description: typeof repo.description === 'string' ? repo.description : null,
+            fork: repo.fork === true,
+            stargazers_count: typeof repo.stargazers_count === 'number' ? repo.stargazers_count : 0,
+        }));
+
+    const scored = repos
         .map(repo => ({ repo, score: scoreGithubRepo(repo, hints) }))
         .sort((a, b) => b.score - a.score);
 
@@ -255,7 +277,7 @@ export function pickGithubRepo(
     }
 
     if (contenders.length > 1) {
-        const starsOf = (entry: { repo: any }): number =>
+        const starsOf = (entry: { repo: GithubRepo }): number =>
             typeof entry.repo.stargazers_count === 'number' ? entry.repo.stargazers_count : 0;
         const maxStars = Math.max(...contenders.map(starsOf));
         if (maxStars > 0) {
@@ -310,9 +332,10 @@ export function buildHintsContext(hints: AppHints): string {
     return lines.map(line => (line.length > 200 ? line.slice(0, 200) : line)).join('\n');
 }
 
-export function parseItunesLookup(json: any): { trackViewUrl: string; sellerUrl: string; description: string } | null {
-    const first = json && Array.isArray(json.results) ? json.results[0] : null;
-    if (!first || typeof first !== 'object') {
+export function parseItunesLookup(json: unknown): { trackViewUrl: string; sellerUrl: string; description: string } | null {
+    const results = isRecord(json) && Array.isArray(json.results) ? json.results : null;
+    const first = results ? results[0] : null;
+    if (!isRecord(first)) {
         return null;
     }
     return {

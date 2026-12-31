@@ -198,8 +198,8 @@ function asText(value: unknown): string | null {
     return typeof value === 'string' ? value : null;
 }
 
-export function extractLLMText(provider: Provider, json: any): string | null {
-    if (!json || typeof json !== 'object') {
+export function extractLLMText(provider: Provider, json: unknown): string | null {
+    if (!isRecord(json)) {
         return null;
     }
 
@@ -208,12 +208,36 @@ export function extractLLMText(provider: Provider, json: any): string | null {
             return asText(json.response);
         case 'opencode':
         case 'opencode-go':
-        case 'openai':
-            return asText(json.choices?.[0]?.message?.content);
-        case 'claude':
-            return asText(json.content?.[0]?.text);
-        case 'gemini':
-            return asText(json.candidates?.[0]?.content?.parts?.[0]?.text);
+        case 'openai': {
+            const choices = json.choices;
+            if (!Array.isArray(choices) || !isRecord(choices[0])) {
+                return null;
+            }
+            const message = choices[0].message;
+            return isRecord(message) ? asText(message.content) : null;
+        }
+        case 'claude': {
+            const content = json.content;
+            if (!Array.isArray(content) || !isRecord(content[0])) {
+                return null;
+            }
+            return asText(content[0].text);
+        }
+        case 'gemini': {
+            const candidates = json.candidates;
+            if (!Array.isArray(candidates) || !isRecord(candidates[0])) {
+                return null;
+            }
+            const content = candidates[0].content;
+            if (!isRecord(content)) {
+                return null;
+            }
+            const parts = content.parts;
+            if (!Array.isArray(parts) || !isRecord(parts[0])) {
+                return null;
+            }
+            return asText(parts[0].text);
+        }
     }
 }
 
