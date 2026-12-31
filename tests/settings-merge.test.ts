@@ -124,5 +124,5 @@ test('mergeSettings handles skippedApps object and null', () => {
     );
     assert.deepEqual(mergeSettings(defaultSettings(), { skippedApps: null }).skippedApps, {});
     assert.deepEqual(mergeSettings(defaultSettings(), {}).skippedApps, {});
-    assert.deepEqual(mergeSettings(defaultSettings(), { skippedApps: { a: 2 } as any }).skippedApps, {});
+    assert.deepEqual(mergeSettings(defaultSettings(), { skippedApps: { a: 2 } as unknown as Record<string, string> }).skippedApps, {});
 });

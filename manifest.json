@@ -1,7 +1,7 @@
 {
   "id": "app-inventory",
   "name": "Application Inventory",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "minAppVersion": "1.6.6",
   "description": "Scan installed apps and create rich notes with AI-generated metadata.",
   "author": "qtld",

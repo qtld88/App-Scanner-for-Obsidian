@@ -335,7 +335,7 @@ function findMetadataIn(text: string): AppMetadata | null {
             continue;
         }
         try {
-            const metadata = toMetadata(JSON.parse(text.slice(i, end + 1)));
+            const metadata = toMetadata(JSON.parse(text.slice(i, end + 1)) as unknown);
             if (metadata) {
                 return metadata;
             }

@@ -878,7 +878,7 @@ export default class AppInventoryPlugin extends Plugin {
     }
 
     async loadSettings() {
-        const data = (await this.loadData()) ?? {};
+        const data = ((await this.loadData()) ?? {}) as unknown;
         this.settings = mergeSettings(defaultSettings(), data);
     }
 
@@ -919,10 +919,6 @@ class AppInventorySettingTab extends PluginSettingTab {
     display(): void {
         const {containerEl} = this;
         containerEl.empty();
-
-        new Setting(containerEl)
-            .setName('Application Inventory Settings')
-            .setHeading();
 
         new Setting(containerEl)
             .setName('Run application sync')
@@ -982,7 +978,7 @@ class AppInventorySettingTab extends PluginSettingTab {
             });
 
         new Setting(containerEl)
-            .setName('LLM Settings')
+            .setName('LLM')
             .setHeading();
 
         new Setting(containerEl)

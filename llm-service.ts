@@ -1,6 +1,4 @@
 import { Notice, requestUrl } from 'obsidian';
-import { exec } from 'child_process';
-import { promisify } from 'util';
 import {
     DEFAULT_MODELS,
     Provider,
@@ -14,11 +12,10 @@ import {
 } from './llm-providers';
 import { AppHints, buildHintsContext, emptyHints, parseItunesLookup } from './app-hints';
 import { fetchWebsiteSummary, searchWebsite } from './app-enricher';
+import { runShell } from './exec-utils';
 
 export type { AppMetadata } from './llm-providers';
 import type { AppMetadata } from './llm-providers';
-
-const execAsync = promisify(exec);
 
 export interface LLMServiceConfig {
     provider: Provider;
@@ -87,7 +84,7 @@ export class LLMService {
 
     async startOllama(): Promise<void> {
         try {
-            await execAsync('ollama serve > /dev/null 2>&1 &');
+            await runShell('ollama serve > /dev/null 2>&1 &');
             await new Promise(resolve => window.setTimeout(resolve, 2000));
         } catch (error: unknown) {
             console.error('Failed to start Ollama:', errorMessage(error));

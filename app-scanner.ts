@@ -1,11 +1,8 @@
 import { App, normalizePath } from 'obsidian';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
 import * as path from 'path';
 import * as fs from 'fs';
 import { cleanAppName, normalizeAppName as normalizeAppNamePure } from './path-utils';
-
-const execFileAsync = promisify(execFile);
+import { runCommand } from './exec-utils';
 
 export interface Application {
     name: string;
@@ -56,7 +53,7 @@ export class AppScanner {
 
     async scanApplications(): Promise<Application[]> {
         try {
-            const { stdout } = await execFileAsync('find', [
+            const { stdout } = await runCommand('find', [
                 this.applicationsPath,
                 '-maxdepth',
                 '2',
@@ -130,13 +127,13 @@ export class AppScanner {
                     : `${preferredIconFile}.icns`;
                 const preferredPath = path.join(appPath, 'Contents', 'Resources', preferredName);
                 if (fs.existsSync(preferredPath)) {
-                    await execFileAsync('sips', ['-s', 'format', 'png', preferredPath, '--out', fullIconPath]);
+                    await runCommand('sips', ['-s', 'format', 'png', preferredPath, '--out', fullIconPath]);
                     return iconFile;
                 }
             }
 
             // Try to find .icns file
-            const { stdout: icnsOut } = await execFileAsync('find', [
+            const { stdout: icnsOut } = await runCommand('find', [
                 `${appPath}/Contents/Resources`,
                 '-name',
                 '*.icns',
@@ -144,12 +141,12 @@ export class AppScanner {
             const icnsFile = icnsOut.split('\n').map(line => line.trim()).filter(Boolean)[0] || '';
 
             if (icnsFile) {
-                await execFileAsync('sips', ['-s', 'format', 'png', icnsFile, '--out', fullIconPath]);
+                await runCommand('sips', ['-s', 'format', 'png', icnsFile, '--out', fullIconPath]);
                 return iconFile;
             }
 
             // Try to find .png file
-            const { stdout: pngOut } = await execFileAsync('find', [
+            const { stdout: pngOut } = await runCommand('find', [
                 `${appPath}/Contents/Resources`,
                 '-name',
                 '*.png',
@@ -157,12 +154,12 @@ export class AppScanner {
             const pngFile = pngOut.split('\n').map(line => line.trim()).filter(Boolean)[0] || '';
 
             if (pngFile) {
-                await execFileAsync('cp', [pngFile, fullIconPath]);
+                await runCommand('cp', [pngFile, fullIconPath]);
                 return iconFile;
             }
 
             // Fallback to generic icon
-            await execFileAsync('sips', [
+            await runCommand('sips', [
                 '-s',
                 'format',
                 'png',

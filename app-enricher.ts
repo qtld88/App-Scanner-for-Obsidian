@@ -1,6 +1,4 @@
 import { requestUrl } from 'obsidian';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
 import {
     AppHints,
     domainCandidatesFromBundleId,
@@ -18,8 +16,7 @@ import {
     parseInfoPlist,
     pickGithubRepo,
 } from './app-hints';
-
-const execFileAsync = promisify(execFile);
+import { runCommand } from './exec-utils';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -281,7 +278,7 @@ export async function collectAppHints(app: { name: string; path: string }, githu
     const hints = emptyHints();
 
     try {
-        const { stdout } = await execFileAsync('plutil', [
+        const { stdout } = await runCommand('plutil', [
             '-convert',
             'json',
             '-o',
@@ -295,7 +292,7 @@ export async function collectAppHints(app: { name: string; path: string }, githu
     }
 
     try {
-        const { stdout, stderr } = await execFileAsync('codesign', ['-dv', '--verbose=2', app.path]);
+        const { stdout, stderr } = await runCommand('codesign', ['-dv', '--verbose=2', app.path]);
         Object.assign(hints, parseCodesign(`${stdout}\n${stderr}`));
     } catch (error: unknown) {
         Object.assign(hints, parseCodesign(outputOf(error)));
