@@ -1,5 +1,7 @@
 # Obsidian Application Inventory
 
+<img src="assets/icon.png" width="128" align="right" alt="Application Inventory icon">
+
 An Obsidian plugin that automatically syncs your installed applications into organized notes with AI-powered metadata.
 
 Plugin id: `app-inventory`
