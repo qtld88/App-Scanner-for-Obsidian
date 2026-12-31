@@ -8,25 +8,12 @@ Plugin id: `app-inventory`
 
 ## Features
 
-- 🔍 **Automatic Application Scanning**: Scans your system's Applications folder and creates notes for each app
-- 🤖 **AI-Powered Metadata**: Uses your chosen LLM provider to automatically generate:
-  - Tags (3-5 lowercase English tags)
-  - Official website URLs only when known (verified hints win, never guessed)
-  - FOSS/Open Source status from licence knowledge
-  - A one-sentence description, always filled
-- 💾 **Auto-save + batch review**: Notes are created automatically when the LLM is confident; apps that are uncertain or missing fields are collected and shown in one batch review window at the end of the sync
-- 🗂️ **Persistent dismissals**: Apps marked Skip in the review window are remembered (by normalized app name + version) and not shown again until their version changes; a **Forget skipped apps** button in settings clears the list
-- 🧾 **Review context**: each review card shows why the app was queued (reasons) plus bundle id, signer, website title, GitHub repo and App Store description hints
-- 🔗 **No invented URLs**: the plugin never keeps an unverified LLM-guessed URL — it uses the verified site (Info.plist/feed/domain/iTunes) if known, else the GitHub repo link, else leaves the URL empty and asks for review
-- 🔎 **Bundle inspection and online lookups**: Reads each app's `Info.plist` (bundle id, version, category, update feed), its `codesign` signer, and enriches the prompt with App Store (iTunes lookup), GitHub search (`fork:false`, scored against bundle id, homepage, codesign signer and copyright owner, star-count tie-break), bundle-id and app-name domain guesses (parked pages rejected; bundle domains need a non-shop page, name domains must mention the app in the title/meta and show software signals like download/macOS/open source, with any shop/ecommerce words rejected; raw.githubusercontent.com feeds map to their GitHub repo), and a Bing web-search fallback when no website is verified yet; the verified site's title and description are passed to the prompt; unverified sites (title/description mismatch, shop pages, parked pages, canonical host mismatch) are quarantined (no website, falls back to GitHub repo or empty URL); ambiguous GitHub matches are flagged in the review reasons when the app is queued
-- 🎨 **Icon Extraction**: Automatically extracts and stores application icons (reads `CFBundleIconFile` from Info.plist first, falls back to searching for `.icns`)
-- 📅 **Scheduled Sync**: Optional automatic synchronization at configurable intervals
-- 🚫 **Blacklist Support**: Filter out unwanted applications (e.g., uninstallers)
-- ✏️ **Manual Override**: Review and edit AI suggestions before saving
-- 🔄 **Orphan Detection**: After a sync, lists notes in the apps folder with no installed application in an **Orphaned application notes** window to review, with **Keep** (default) or **Delete N notes**
-- 📊 **Live progress in the status bar**: Sync progress and the final summary stay visible in the main window even when the settings tab is closed; click the status bar item to reopen plugin settings
-- ⚠️ **Quit warning during sync**: Quitting Obsidian (Cmd+Q) or closing the window while a sync is running is intercepted at the Quit menu item and at `beforeunload`, and blocked by a confirmation modal ("Keep syncing" default / "Cancel sync and quit" / "Quit anyway"). The guard is best effort: it relies on an Electron menu rebuild plus a `beforeunload`/keydown fallback and may not fire on a force-kill. There is no resume: quitting mid-sync leaves the remaining apps for the next sync.
-- ♻️ **Refresh all notes**: the `Refresh all application notes (LLM)` command re-runs hints and the LLM for every installed app that already has a note in the apps folder, updating confident notes in place and queueing the rest; installed apps with no note are processed like a normal sync
+- Scans `/Applications` and extracts each app's icon.
+- Fills metadata with your chosen LLM provider (Ollama, OpenCode Zen/Go, Gemini, Claude, ChatGPT), grounded in verified hints from Info.plist, codesign, GitHub, the App Store and a web fallback; URLs are never invented.
+- Creates notes automatically when the result is confident.
+- Queues uncertain or incomplete apps in one batch review window: editable fields, Validate/Skip, and Skip is remembered per app version.
+- Shows progress and the summary in the status bar, and guards against quitting mid-sync.
+- `Refresh all application notes (LLM)` re-enriches every installed app that already has a note.
 
 ## Requirements
 
